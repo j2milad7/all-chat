@@ -542,7 +542,7 @@ func (h *ChatSendHandler) sendCustomBotKickMessage(ctx context.Context, acct *re
 	reqBody := map[string]interface{}{
 		"type":                "user",
 		"content":             message,
-		"broadcaster_user_id": broadcasterID,
+		"broadcaster_user_id": kickBroadcasterID(broadcasterID),
 	}
 	bodyBytes, err := json.Marshal(reqBody)
 	if err != nil {
