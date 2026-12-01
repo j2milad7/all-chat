@@ -331,6 +331,10 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     buttonText: 'Affichage',
     heading: 'Paramètres de la vue',
     chatOrderHeading: 'Ordre du chat',
+    readAloudHeading: 'Lire le chat',
+    readChatAloud: 'Lire le chat à voix haute dans ce navigateur',
+    readChatAloudNote:
+      "Utilise la voix et les filtres de synthèse vocale de cet overlay (voix du navigateur). Si c'est muet après un rechargement, cliquez une fois n'importe où : les navigateurs n'autorisent la voix qu'après un clic.",
     activitySoundHeading: "Son d'activité",
 
     showAvatars: 'Avatars',

@@ -356,6 +356,10 @@ export const viewerOverlay = {
     buttonText: 'Display',
     heading: 'View settings',
     chatOrderHeading: 'Chat order',
+    readAloudHeading: 'Read chat aloud',
+    readChatAloud: 'Read chat aloud in this browser',
+    readChatAloudNote:
+      "Uses this overlay's Text-to-Speech voice and filters (browser voice). If it stops after reloading the page, click anywhere once: browsers only allow speech after a click.",
     activitySoundHeading: 'Activity sound',
 
     showAvatars: 'Avatars',

@@ -327,6 +327,10 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     buttonText: 'Anzeige',
     heading: 'Ansichtseinstellungen',
     chatOrderHeading: 'Chat-Reihenfolge',
+    readAloudHeading: 'Chat vorlesen',
+    readChatAloud: 'Chat in diesem Browser vorlesen',
+    readChatAloudNote:
+      'Nutzt Stimme und Filter der Sprachausgabe dieses Overlays (Browser-Stimme). Bleibt es nach dem Neuladen still, einmal irgendwo klicken: Browser erlauben Sprache erst nach einem Klick.',
     activitySoundHeading: 'Aktivitäts-Sound',
 
     showAvatars: 'Avatare',
