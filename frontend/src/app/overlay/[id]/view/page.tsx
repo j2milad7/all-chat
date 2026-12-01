@@ -44,7 +44,7 @@
 
 import clsx from 'clsx'
 import { Button } from '@/components/ui/button'
-import { BarChart3, ExternalLink, Info, RotateCw, SlidersHorizontal } from 'lucide-react'
+import { BarChart3, ExternalLink, History, Info, RotateCw, SlidersHorizontal } from 'lucide-react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -53,6 +53,7 @@ import { toastManager } from '@/lib/toast'
 import { MaintenanceInfoButton } from '@/components/MaintenanceInfoButton'
 import PlatformStatusIndicators from '@/components/PlatformStatusIndicators'
 import { ActivityPanel } from '@/components/overlay/ActivityPanel'
+import { ChatHistoryPanel } from '@/components/overlay/ChatHistoryPanel'
 import { ChatPanel, type ChatPanelModeration } from '@/components/overlay/ChatPanel'
 import { ChatSendBar } from '@/components/overlay/ChatSendBar'
 import { ConnectionBadge } from '@/components/overlay/ConnectionBadge'
@@ -173,6 +174,8 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
   const [light, setLight] = useState(false)
   const [showDetails, setShowDetails] = useState(false)
   const [showEngagement, setShowEngagement] = useState(false)
+  // J2Stream fork: owner-only chat history panel, shown in place of the live split.
+  const [showHistory, setShowHistory] = useState(false)
   const [prefs, setPrefs] = useState<MonitorViewPrefs>(DEFAULT_VIEW_PREFS)
   const [layout, setLayout] = useState<ViewLayout>(DEFAULT_VIEW_LAYOUT)
   const [dockTab, setDockTab] = useState<DockTab>(DEFAULT_DOCK_TAB)
@@ -895,6 +898,22 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
           {t('viewerOverlay.monitor.engagement')}
         </button>
       )}
+      {isOwner && (
+        <button
+          onClick={() => setShowHistory((v) => !v)}
+          aria-pressed={showHistory}
+          title={t('viewerOverlay.history.buttonTitle')}
+          className={clsx(
+            'flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-twitch focus-visible:outline-none',
+            showHistory
+              ? 'border-border-md bg-surface-2 text-text'
+              : 'border-border text-text-sub hover:border-border-md hover:text-text'
+          )}
+        >
+          <History className="h-3.5 w-3.5" />
+          {t('viewerOverlay.history.button')}
+        </button>
+      )}
       {!dock && <LayoutPicker layout={layout} onChange={updateLayout} />}
       <ViewSettingsBar
         prefs={prefs}
@@ -1248,7 +1267,11 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
           panel is mounted: its scrollback comes from `items` and is rebuilt on
           return, and keeping the other one alive behind `hidden` would leave it
           measuring a zero-height box. */}
-      {dock ? (
+      {isOwner && showHistory ? (
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <ChatHistoryPanel overlayId={id} prefs={prefs} onClose={() => setShowHistory(false)} />
+        </div>
+      ) : dock ? (
         <>
           <DockTabPicker tab={dockTab} onChange={updateDockTab} />
           {/* Same box ResizableSplit gives each panel: both are `h-full min-h-0`

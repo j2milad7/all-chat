@@ -368,3 +368,10 @@ curl -v http://localhost:8080/api/v1/emotes/channel/xqc
 
 Copyright © 2025 All-Chat. All rights reserved.
 # Version: 1.0.1
+
+## Chat history (J2Stream fork)
+
+`GET /api/v1/overlays/:id/history` (`handlers/chat_history.go`) returns the
+overlay owner's stored chat, newest first, from `j2_chat_history`. Filters: `q`
+(text or chatter name), `from`/`to` (RFC 3339 or `YYYY-MM-DD`), cursor
+`before_at` + `before_id`, `limit` (1 to 200). message-processor writes the table.

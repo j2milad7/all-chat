@@ -33,6 +33,7 @@ import (
 	"github.com/caesar/all-chat/services/message-processor/enricher"
 	"github.com/caesar/all-chat/services/message-processor/filter"
 	"github.com/caesar/all-chat/services/message-processor/handlers"
+	"github.com/caesar/all-chat/services/message-processor/history"
 	"github.com/caesar/all-chat/services/message-processor/models"
 	"github.com/caesar/all-chat/services/message-processor/normalizer"
 	"github.com/caesar/all-chat/services/message-processor/publisher"
@@ -122,6 +123,15 @@ func main() {
 	defer db.Close()
 
 	log.Info("Connected to PostgreSQL")
+
+	// J2Stream fork: chat history for the monitor view (migration 900). On unless
+	// CHAT_HISTORY_ENABLED=false; kept CHAT_HISTORY_RETENTION_DAYS (default 30).
+	var chatHistory *history.Writer
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("CHAT_HISTORY_ENABLED")), "false") {
+		chatHistory = history.NewWriter(db, log)
+		go chatHistory.Run(ctx)
+		go chatHistory.RunRetention(ctx, history.RetentionFromEnv(os.Getenv("CHAT_HISTORY_RETENTION_DAYS")))
+	}
 
 	// Connect to Redis, retrying with backoff so a transient Redis outage
 	// (e.g. the pod being rescheduled onto another node) does not crash-loop
@@ -793,6 +803,11 @@ func main() {
 			processorMetrics.RecordMessagePublished("message-processor", overlay.OverlayID, rawMsg.Platform, "success")
 			processorMetrics.FanoutDuration.WithLabelValues("message-processor").Observe(time.Since(startPublish).Seconds())
 			publishedToAnyOverlay = true
+			if rawMsg.EventType == "message_deletion" {
+				chatHistory.ApplyDeletion(overlay.OverlayID, rawMsg)
+			} else {
+				chatHistory.Record(unified)
+			}
 
 			// Engagement points (issue #523): republish event-bearing messages
 			// (subs/bits/donations/gifts) to the earn channel. Best-effort Pub/Sub —

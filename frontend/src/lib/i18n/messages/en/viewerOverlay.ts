@@ -454,6 +454,25 @@ export const viewerOverlay = {
     groupLabel: 'Platforms: {platforms}',
   },
 
+  // J2Stream fork: the monitor view's chat history panel.
+  history: {
+    button: 'History',
+    buttonTitle: 'Search chat from the last 30 days',
+    heading: 'Chat history',
+    searchLabel: 'Search',
+    searchPlaceholder: 'Words or a chatter name',
+    from: 'From',
+    to: 'To',
+    apply: 'Search',
+    clear: 'Clear',
+    close: 'Back to live chat',
+    retentionNote: 'Every chat message of this overlay is kept for 30 days. Newest first.',
+    loading: 'Loading…',
+    empty: 'No messages found.',
+    error: 'Could not load the history. Try again.',
+    loadOlder: 'Load older messages',
+    end: 'Start of the stored history.',
+  },
   monitor: {
     details: 'Details',
     engagement: 'Engagement',
