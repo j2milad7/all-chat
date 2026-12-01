@@ -431,6 +431,7 @@ export default function OverlayEmbedPage({ params }: { params: Promise<{ id: str
           max_message_chars: s.tts_max_message_chars ?? prev.max_message_chars,
           skip_emote_only: s.tts_skip_emote_only ?? prev.skip_emote_only,
           skip_links: s.tts_skip_links ?? prev.skip_links,
+          skip_allchat_sent: s.tts_skip_allchat_sent ?? prev.skip_allchat_sent,
           enabled_platforms: Array.isArray(s.tts_enabled_platforms)
             ? s.tts_enabled_platforms
             : prev.enabled_platforms,
@@ -613,6 +614,7 @@ export default function OverlayEmbedPage({ params }: { params: Promise<{ id: str
             typeof display.tts_max_message_chars === 'number' ? display.tts_max_message_chars : 200,
           skip_emote_only: display.tts_skip_emote_only !== false,
           skip_links: display.tts_skip_links !== false,
+          skip_allchat_sent: display.tts_skip_allchat_sent !== false,
           enabled_platforms: Array.isArray(display.tts_enabled_platforms)
             ? display.tts_enabled_platforms.filter(
                 (p: unknown): p is string => typeof p === 'string'

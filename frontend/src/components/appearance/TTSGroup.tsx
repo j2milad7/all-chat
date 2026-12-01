@@ -1059,6 +1059,11 @@ export function TTSGroup(props: TTSGroupProps): React.ReactElement {
             checked={d.tts_skip_links ?? true}
             onChange={(v) => onChange({ tts_skip_links: v })}
           />
+          <ToggleSwitch
+            label={t('overlayEditor.tts.skipAllChatSent')}
+            checked={d.tts_skip_allchat_sent ?? true}
+            onChange={(v) => onChange({ tts_skip_allchat_sent: v })}
+          />
 
           <div>
             <p className="mb-2 text-sm text-text-sub">{t('overlayEditor.tts.platforms')}</p>

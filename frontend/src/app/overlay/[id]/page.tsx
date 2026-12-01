@@ -615,6 +615,7 @@ export default function OBSOverlayPage({ params }: { params: Promise<{ id: strin
             'discord',
           ],
       skip_links: display.tts_skip_links !== false,
+      skip_allchat_sent: display.tts_skip_allchat_sent !== false,
     }
 
     // For the ElevenLabs branch, hydrate the runtime fetch

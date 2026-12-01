@@ -212,6 +212,8 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     maxMessageLength: 'Longueur max des messages',
     skipEmoteOnly: "Ignorer les messages composés uniquement d'emotes",
     skipLinks: 'Ignorer les messages composés uniquement de liens',
+    skipAllChatSent:
+      'Ignorer les réponses aux commandes, les minuteurs et mes messages envoyés depuis All-Chat',
     platforms: 'Plateformes',
     priorityEvents: 'Annoncer les événements prioritaires',
     priorityBitsMin: 'Minimum de Bits à annoncer',

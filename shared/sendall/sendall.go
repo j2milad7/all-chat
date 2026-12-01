@@ -70,3 +70,18 @@ func Key(platform, senderID, text string) string {
 func PublishedKey(overlayID, groupID string) string {
 	return "sendall:pub:" + overlayID + ":" + groupID
 }
+
+// OutgoingTTL is how long an outgoing-message mark lives. It only has to outlive
+// the platform round trip of the echo, like TTL, but a bot reply can take longer
+// to come back (EventSub, YouTube polling), hence the longer window.
+const OutgoingTTL = 2 * time.Minute
+
+// OutgoingKey marks a message All-Chat itself is about to post on a platform
+// (J2Stream: chat-command replies, timers, the streamer's send box). The
+// message-processor tags the matching echo with metadata "allchat_sent" so an
+// overlay can, for example, keep it out of text-to-speech. It is keyed on the
+// text only: a bot reply's author is the bot, not the streamer.
+func OutgoingKey(platform, text string) string {
+	sum := sha256.Sum256([]byte(NormalizeText(text)))
+	return "sendall:out:" + platform + ":" + hex.EncodeToString(sum[:])
+}

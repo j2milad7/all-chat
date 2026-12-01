@@ -2305,6 +2305,7 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
           tts_max_message_chars: settings.tts_max_message_chars,
           tts_skip_emote_only: settings.tts_skip_emote_only,
           tts_skip_links: settings.tts_skip_links,
+          tts_skip_allchat_sent: settings.tts_skip_allchat_sent,
           tts_enabled_platforms: settings.tts_enabled_platforms,
         },
       },
@@ -2805,6 +2806,8 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
             if (typeof d.tts_skip_emote_only === 'boolean')
               tts.tts_skip_emote_only = d.tts_skip_emote_only
             if (typeof d.tts_skip_links === 'boolean') tts.tts_skip_links = d.tts_skip_links
+            if (typeof d.tts_skip_allchat_sent === 'boolean')
+              tts.tts_skip_allchat_sent = d.tts_skip_allchat_sent
             if (Array.isArray(d.tts_enabled_platforms)) {
               tts.tts_enabled_platforms = d.tts_enabled_platforms.filter(
                 (p: unknown): p is string => typeof p === 'string'

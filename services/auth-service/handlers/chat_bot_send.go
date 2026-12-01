@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/caesar/all-chat/shared/sendall"
 	"io"
 	"net/http"
 	"sort"
@@ -217,23 +218,35 @@ func (h *ChatSendHandler) activeYouTubeTimerVideos(ctx context.Context, user *mo
 	if h.db != nil {
 		var err error
 		channelID, err = h.getActiveYouTubeChannelID(ctx, user.ID)
-		if err != nil { return nil, err }
+		if err != nil {
+			return nil, err
+		}
 	}
-	if channelID == "" { return nil, nil }
+	if channelID == "" {
+		return nil, nil
+	}
 	prefix := "youtube:stream:active:" + channelID + ":"
 	found := make(map[string]struct{})
 	var cursor uint64
 	for {
 		keys, next, err := h.redisClient.Scan(ctx, cursor, prefix+"*", 100).Result()
-		if err != nil { return nil, fmt.Errorf("scan YouTube active videos: %w", err) }
+		if err != nil {
+			return nil, fmt.Errorf("scan YouTube active videos: %w", err)
+		}
 		for _, key := range keys {
-			if id := strings.TrimPrefix(key, prefix); id != "" { found[id] = struct{}{} }
+			if id := strings.TrimPrefix(key, prefix); id != "" {
+				found[id] = struct{}{}
+			}
 		}
 		cursor = next
-		if cursor == 0 { break }
+		if cursor == 0 {
+			break
+		}
 	}
 	ids := make([]string, 0, len(found))
-	for id := range found { ids = append(ids, id) }
+	for id := range found {
+		ids = append(ids, id)
+	}
 	sort.Strings(ids)
 	return ids, nil
 }
@@ -263,6 +276,7 @@ func (h *ChatSendHandler) botSendOnePlatform(
 	ctx context.Context, user *models.User, platform, message string,
 	purpose BotSendPurpose, useStreamerSender, twitchBotAllowed bool, videoID string,
 ) BotSendResult {
+	h.markOutgoing(ctx, platform, message)
 	if platform == "youtube" && purpose == BotSendPurposeCommand && videoID == "" {
 		return BotSendResult{Platform: platform, Success: false, Sender: botSenderSelf,
 			Error: string(sendErrOffline), ErrorKind: string(sendErrOffline),
@@ -723,4 +737,16 @@ func (h *ChatSendHandler) storeBotRefreshedToken(
 		return nil
 	}
 	return h.botRepo.StoreRefreshedBotToken(ctx, ownerUserID, platform, login, accessToken, refreshToken, expiresAt)
+}
+
+// markOutgoing records, just before a send, that All-Chat itself posts this text
+// on platform, so the message-processor can tag the echo (sendall.OutgoingKey).
+// Best effort: a Redis error only means the echo is not tagged.
+func (h *ChatSendHandler) markOutgoing(ctx context.Context, platform, message string) {
+	if h.redisClient == nil || strings.TrimSpace(message) == "" {
+		return
+	}
+	if err := h.redisClient.Set(ctx, sendall.OutgoingKey(platform, message), "1", sendall.OutgoingTTL).Err(); err != nil {
+		h.log.Debug("failed to mark outgoing message", zap.String("platform", platform), zap.Error(err))
+	}
 }

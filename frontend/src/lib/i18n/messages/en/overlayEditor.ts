@@ -243,6 +243,7 @@ export const overlayEditor = {
     maxMessageLength: 'Max message length',
     skipEmoteOnly: 'Skip emote-only messages',
     skipLinks: 'Skip link-only messages',
+    skipAllChatSent: 'Skip command replies, timers and messages I send from All-Chat',
     platforms: 'Platforms',
     priorityEvents: 'Announce priority events',
     priorityBitsMin: 'Minimum bits to announce',

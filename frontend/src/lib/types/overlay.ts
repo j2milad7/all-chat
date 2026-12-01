@@ -222,6 +222,7 @@ export interface DisplaySettings {
   tts_max_message_chars?: number
   tts_skip_emote_only?: boolean
   tts_skip_links?: boolean
+  tts_skip_allchat_sent?: boolean
   tts_enabled_platforms?: string[]
 }
 

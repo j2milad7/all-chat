@@ -360,12 +360,16 @@ func main() {
 		// for a row already on the overlay) skips this and the text-health metric: the
 		// original message already went through both.
 		var sendAllGroup *sendall.Registration
+		allchatSent := false
 		if !rawMsg.IsUpdate && (rawMsg.EventType == "" || rawMsg.EventType == "chat") {
 			if reg, lookupErr := deduplicator.LookupSendAllGroup(ctx, rawMsg.Platform, rawMsg.UserID, rawMsg.Text); lookupErr != nil {
 				log.Debug("send-to-all lookup failed, treating as ordinary message", zap.Error(lookupErr))
 			} else {
 				sendAllGroup = reg
 			}
+			// J2Stream: tag text All-Chat itself just posted (command replies, timers,
+			// the send box) so overlays can keep it out of text-to-speech.
+			allchatSent = sendAllGroup != nil || deduplicator.IsOutgoing(ctx, rawMsg.Platform, rawMsg.Text)
 
 			// Chat-content health (once per raw chat message): track empty-text
 			// ratio per platform so a broken decoder — messages still flowing but
@@ -692,6 +696,12 @@ func main() {
 
 		publish:
 			carryRawFields(unified, rawMsg)
+			if allchatSent {
+				if unified.Metadata == nil {
+					unified.Metadata = map[string]interface{}{}
+				}
+				unified.Metadata["allchat_sent"] = true
+			}
 
 			// Streamer send-to-all: collapse the per-platform echoes into one combined
 			// message. Reuse the shared group id (so all echoes share an id), attach the
