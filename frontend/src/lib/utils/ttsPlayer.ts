@@ -55,6 +55,12 @@ export interface TTSSettings {
   max_message_chars: number
   skip_emote_only: boolean
   skip_links: boolean
+  /**
+   * J2Stream: skip text All-Chat itself just posted in chat (command replies,
+   * timers, the streamer's send box), tagged `metadata.allchat_sent` by the
+   * message-processor. Undefined counts as on.
+   */
+  skip_allchat_sent?: boolean
   enabled_platforms: string[]
   // ElevenLabs runtime (optional; populated when provider === 'elevenlabs')
   ttsEndpoint?: string
@@ -319,6 +325,7 @@ export function createTTSPlayer(initialSettings: TTSSettings, onFallback?: () =>
     if (!settings.enabled) return
     if (!settings.enabled_platforms.includes(message.platform)) return
     if (message.event?.type === 'like_aggregate') return // D-32 always exclude
+    if (settings.skip_allchat_sent !== false && message.metadata?.allchat_sent === true) return
 
     const priority = isPriority(message)
 

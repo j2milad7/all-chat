@@ -30,6 +30,7 @@ import (
 	"github.com/caesar/all-chat/services/auth-service/models"
 	"github.com/caesar/all-chat/services/auth-service/oauth"
 	"github.com/caesar/all-chat/services/auth-service/repository"
+	"github.com/caesar/all-chat/shared/sendall"
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
@@ -782,4 +783,18 @@ func TestKickBroadcasterID_IsAJSONNumber(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, `{"broadcaster_user_id":89757860}`, string(body))
 	assert.Equal(t, "not-a-number", kickBroadcasterID("not-a-number"))
+}
+
+func TestMarkOutgoing_SetsTheEchoMark(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	h := &ChatSendHandler{redisClient: client, log: zap.NewNop()}
+
+	h.markOutgoing(context.Background(), "kick", "Join the Discord!")
+	h.markOutgoing(context.Background(), "kick", "   ")
+
+	assert.True(t, server.Exists(sendall.OutgoingKey("kick", "join the discord!")))
+	assert.Len(t, server.Keys(), 1, "blank text is never marked")
+	(&ChatSendHandler{log: zap.NewNop()}).markOutgoing(context.Background(), "kick", "x") // no Redis: no panic
 }

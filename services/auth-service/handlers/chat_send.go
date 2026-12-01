@@ -1057,6 +1057,7 @@ func (h *ChatSendHandler) handleStreamerSendToAll(c *gin.Context, ctx context.Co
 	results := make([]streamerSendResult, 0, len(platforms))
 	anySuccess := false
 	for _, platform := range platforms {
+		h.markOutgoing(ctx, platform, message)
 		var sendErr error
 		switch platform {
 		case "twitch":

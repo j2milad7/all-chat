@@ -311,6 +311,20 @@ describe('D-25..D-30 formatContent', () => {
     expect(lastUtterance?.text).toBe('link')
   })
 
+  // J2Stream — text All-Chat itself posted (command replies, timers, send box)
+  it('skips messages All-Chat itself sent unless skip_allchat_sent is off', async () => {
+    const sent = makeMessage({ metadata: { allchat_sent: true } })
+    const p = createTTSPlayer(defaultSettings)
+    p.speak(sent)
+    await flushMicrotasks()
+    expect(mockSpeak).not.toHaveBeenCalled()
+
+    const q = createTTSPlayer({ ...defaultSettings, skip_allchat_sent: false })
+    q.speak({ ...sent, id: 'other-id' })
+    await flushMicrotasks()
+    expect(mockSpeak).toHaveBeenCalledTimes(1)
+  })
+
   // Test 10 — D-32 like_aggregate always excluded
   it("excludes 'like_aggregate' event type regardless of settings", async () => {
     const p = createTTSPlayer({ ...defaultSettings, priority_events: true })

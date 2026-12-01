@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/caesar/all-chat/shared/sendall"
@@ -225,4 +226,14 @@ func (d *Deduplicator) ClaimSendAllOverlay(ctx context.Context, overlayID, group
 		return true, err
 	}
 	return wasSet, nil
+}
+
+// IsOutgoing reports whether All-Chat itself posted this text on platform within
+// sendall.OutgoingTTL (auth-service marks it before sending). Errors read as false.
+func (d *Deduplicator) IsOutgoing(ctx context.Context, platform, text string) bool {
+	if d == nil || d.client == nil || strings.TrimSpace(text) == "" {
+		return false
+	}
+	n, err := d.client.Exists(ctx, sendall.OutgoingKey(platform, text)).Result()
+	return err == nil && n > 0
 }

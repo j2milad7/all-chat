@@ -66,6 +66,7 @@ export function browserTtsSettings(
     max_message_chars: num('tts_max_message_chars', 200),
     skip_emote_only: display.tts_skip_emote_only !== false,
     skip_links: display.tts_skip_links !== false,
+    skip_allchat_sent: display.tts_skip_allchat_sent !== false,
     enabled_platforms: Array.isArray(display.tts_enabled_platforms)
       ? display.tts_enabled_platforms.filter((p: unknown): p is string => typeof p === 'string')
       : ALL_PLATFORMS,
