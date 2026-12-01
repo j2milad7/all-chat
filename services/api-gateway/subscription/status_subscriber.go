@@ -34,6 +34,12 @@ import (
 const (
 	// Redis channel for platform status updates
 	PlatformStatusChannel = "platform:status"
+
+	// StatusSnapshotKey (J2Stream fork) is a Redis hash of the last status of
+	// every channel, field "<platform>:<channel id>", so tools outside the
+	// gateway (the J2Stream dashboard's chat-health card) can read the state
+	// without holding a Pub/Sub subscription since before the listener spoke.
+	StatusSnapshotKey = "j2:platform:status"
 )
 
 // sourceResolver looks up configured sources for an overlay.
@@ -213,6 +219,7 @@ func (s *StatusSubscriber) handleStatusMessage(ctx context.Context, payload stri
 	// Update in-memory state
 	key := statusData.Platform + ":" + statusData.ChannelID
 	s.platformState.Store(key, statusData)
+	s.storeSnapshot(ctx, key, statusData)
 
 	s.logger.Debug("Received platform status update",
 		zap.String("platform", statusData.Platform),
@@ -305,4 +312,27 @@ func (s *StatusSubscriber) GetPlatformStatus(platform, channelID string) (*model
 		}
 	}
 	return nil, false
+}
+
+// statusSnapshot is one StatusSnapshotKey field value.
+type statusSnapshot struct {
+	models.PlatformStatusData
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// storeSnapshot records the latest status for key in StatusSnapshotKey. Best
+// effort: a failure only leaves the snapshot older.
+func (s *StatusSubscriber) storeSnapshot(ctx context.Context, key string, data models.PlatformStatusData) {
+	if s.redisClient == nil {
+		return
+	}
+	raw, err := json.Marshal(statusSnapshot{PlatformStatusData: data, UpdatedAt: time.Now().UTC()})
+	if err != nil {
+		return
+	}
+	sctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := s.redisClient.HSet(sctx, StatusSnapshotKey, key, raw).Err(); err != nil {
+		s.logger.Debug("Failed to store platform status snapshot", zap.Error(err))
+	}
 }

@@ -375,3 +375,10 @@ Copyright © 2025 All-Chat. All rights reserved.
 overlay owner's stored chat, newest first, from `j2_chat_history`. Filters: `q`
 (text or chatter name), `from`/`to` (RFC 3339 or `YYYY-MM-DD`), cursor
 `before_at` + `before_id`, `limit` (1 to 200). message-processor writes the table.
+
+## Platform status snapshot (J2Stream fork)
+
+The status subscriber also writes the last `platform:status` message of each
+channel to the Redis hash `j2:platform:status` (field `<platform>:<channel id>`,
+value the status JSON plus `updated_at`). The J2Stream dashboard reads it for its
+chat-health card.
