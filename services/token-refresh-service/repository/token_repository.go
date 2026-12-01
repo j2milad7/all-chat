@@ -116,6 +116,10 @@ type ExpiringToken struct {
 	TokenType string // "user", "viewer", "youtube_channel", "twitch_link"
 	ChannelID string // For YouTube channel tokens (channel_id) and linked Twitch credentials (twitch_login)
 	SessionID string // For viewer sessions
+
+	// StoredRefreshToken is the refresh token exactly as stored in the row
+	// (kick_link only), used to detect a concurrent refresh on write-back.
+	StoredRefreshToken string
 }
 
 // TokenRepository handles database operations for OAuth tokens
