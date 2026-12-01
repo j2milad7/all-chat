@@ -62,8 +62,8 @@ func (f *fakeCmdStore) OwnerStatus(_ context.Context, _ uuid.UUID) (repository.C
 }
 
 type sent struct {
-	user, text, platform string
-	purpose              announcer.SendPurpose
+	user, text, platform, videoID string
+	purpose                       announcer.SendPurpose
 }
 
 type fakeOutput struct {
@@ -74,10 +74,10 @@ type fakeOutput struct {
 	sendErr error
 }
 
-func (f *fakeOutput) BotSend(_ context.Context, userID, message, platform string, purpose announcer.SendPurpose) error {
+func (f *fakeOutput) BotSend(_ context.Context, userID, message, platform string, purpose announcer.SendPurpose, videoID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.sent = append(f.sent, sent{userID, message, platform, purpose})
+	f.sent = append(f.sent, sent{userID, message, platform, videoID, purpose})
 	return f.sendErr
 }
 
@@ -177,9 +177,33 @@ func TestChatCommand_YouTubeReplyNeedsPremium(t *testing.T) {
 	assert.Empty(t, out.sent, "YouTube sends spend API quota, which is premium")
 
 	store.premium = true
-	c.handle(ctx, job("2", "youtube", "!hi"))
+	origin := job("2", "youtube", "!hi")
+	origin.StreamID = "video-two"
+	c.handle(ctx, origin)
 	require.Len(t, out.sent, 1)
 	assert.Equal(t, "youtube", out.sent[0].platform)
+	assert.Equal(t, "video-two", out.sent[0].videoID)
+}
+
+func TestYouTubeCommandRouting_ReplyStaysOnOriginatingLive(t *testing.T) {
+	c, store, out := newCmdTest(t, true, models.ChatCommand{
+		Kind: models.TriggerCommand, Trigger: "!hi", Response: "hello", CooldownSeconds: 0,
+	})
+	store.premium = true
+	ctx := context.Background()
+	one := job("one", "youtube", "!hi")
+	one.StreamID = "video-one"
+	two := job("two", "youtube", "!hi")
+	two.StreamID = "video-two"
+	c.handle(ctx, one)
+	c.handle(ctx, two)
+	require.Len(t, out.sent, 2)
+	assert.Equal(t, "video-one", out.sent[0].videoID)
+	assert.Equal(t, "video-two", out.sent[1].videoID)
+
+	// A legacy or malformed message with no origin must not pick another live.
+	c.handle(ctx, job("missing", "youtube", "!hi"))
+	assert.Len(t, out.sent, 2)
 }
 
 func TestChatCommand_UnsendablePlatformAndForeignChannel(t *testing.T) {

@@ -887,6 +887,9 @@ func (m *Manager) startStreamPoller(ctx context.Context, channelID, videoID, ove
 	// Set message callback to publish to Redis Streams
 	p.SetMessageCallback(func(messages []*innertube.RawChatMessage) {
 		for _, msg := range messages {
+			// Every simultaneous live on the same channel has its own video ID.
+			// Preserve it before publishing raw messages to the command pipeline.
+			msg.StreamID = videoID
 			if err := m.publisher.Publish(ctx, msg); err != nil {
 				m.logger.Error("Failed to publish message",
 					zap.String("message_id", msg.MessageID),

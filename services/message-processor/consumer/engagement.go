@@ -160,6 +160,7 @@ func commandJob(raw *models.RawChatMessage) models.CommandJob {
 		MessageID: msgID,
 		Platform:  raw.Platform,
 		ChannelID: raw.ChannelID,
+		StreamID:  raw.StreamID,
 		UserID:    raw.UserID,
 		Username:  raw.Username,
 		Text:      raw.Text,

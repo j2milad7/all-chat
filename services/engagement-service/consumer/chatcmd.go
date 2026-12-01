@@ -64,7 +64,7 @@ type chatCmdStore interface {
 
 // chatOutput is auth-service's send and clip paths (announcer.Announcer).
 type chatOutput interface {
-	BotSend(ctx context.Context, userID, message, platform string, purpose announcer.SendPurpose) error
+	BotSend(ctx context.Context, userID, message, platform string, purpose announcer.SendPurpose, videoID string) error
 	Clip(ctx context.Context, userID string) (string, error)
 }
 
@@ -296,8 +296,9 @@ func (c *ChatCommandConsumer) run(ctx context.Context, o repository.ChannelComma
 		text, _ := chatcmd.Render(cmd.Response, vars)
 		reply = chatcmd.Line(text)
 	}
-	if sendable && reply != "" {
-		c.send(ctx, o.UserID, reply, job.Platform)
+	// Missing YouTube origin metadata must never post to a different concurrent live.
+	if sendable && reply != "" && (job.Platform != "youtube" || job.StreamID != "") {
+		c.send(ctx, o.UserID, reply, job.Platform, job.StreamID)
 	}
 	if hasAlert {
 		c.showAlert(ctx, o.UserID, cmd, job, vars, reply)
@@ -307,11 +308,11 @@ func (c *ChatCommandConsumer) run(ctx context.Context, o repository.ChannelComma
 // send posts a command reply through the sender the streamer chose (All-Chat Bot by
 // default, ADR-0081) and registers it as this account's own output, so a keyword
 // trigger inside the reply cannot fire on its echo.
-func (c *ChatCommandConsumer) send(ctx context.Context, ownerID uuid.UUID, text, platform string) {
+func (c *ChatCommandConsumer) send(ctx context.Context, ownerID uuid.UUID, text, platform, videoID string) {
 	if err := c.rdb.Set(ctx, echoKey(ownerID, text), 1, echoTTL).Err(); err != nil {
 		return // without the echo guard a self-matching reply could loop
 	}
-	if err := c.out.BotSend(ctx, ownerID.String(), text, platform, announcer.PurposeCommand); err != nil {
+	if err := c.out.BotSend(ctx, ownerID.String(), text, platform, announcer.PurposeCommand, videoID); err != nil {
 		c.log.Info("chat command reply failed", zap.String("user", ownerID.String()), zap.String("platform", platform), zap.Error(err))
 	}
 }

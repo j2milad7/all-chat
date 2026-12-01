@@ -157,7 +157,7 @@ func (s *TimerScheduler) sendTimer(ctx context.Context, et models.EnabledChatTim
 		}
 	}
 	for _, p := range chatTimerPlatforms(et.Premium) {
-		if err := s.out.BotSend(ctx, t.UserID.String(), text, p, announcer.PurposeTimer); err != nil {
+		if err := s.out.BotSend(ctx, t.UserID.String(), text, p, announcer.PurposeTimer, ""); err != nil {
 			s.log.Info("chat timer send failed", zap.String("owner", t.UserID.String()),
 				zap.String("platform", p), zap.Error(err))
 		}

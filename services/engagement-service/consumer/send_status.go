@@ -52,8 +52,8 @@ func NewSendStatus(rdb *redis.Client, out chatOutput, log *zap.Logger) *SendStat
 
 // BotSend posts through the wrapped sender and records the outcome. The error is
 // returned unchanged.
-func (s *SendStatus) BotSend(ctx context.Context, userID, message, platform string, purpose announcer.SendPurpose) error {
-	err := s.chatOutput.BotSend(ctx, userID, message, platform, purpose)
+func (s *SendStatus) BotSend(ctx context.Context, userID, message, platform string, purpose announcer.SendPurpose, videoID string) error {
+	err := s.chatOutput.BotSend(ctx, userID, message, platform, purpose, videoID)
 	key := sendFailuresKey(userID)
 	if err == nil {
 		if derr := s.rdb.HDel(ctx, key, platform).Err(); derr != nil {

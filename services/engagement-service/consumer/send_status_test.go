@@ -47,7 +47,7 @@ func TestSendStatusRemembersTheLastFailure(t *testing.T) {
 	out.sendErr = &announcer.BotSendError{Results: []announcer.SendResult{{Platform: "twitch",
 		Sender: "allchat_bot", ErrorKind: "message_dropped", Detail: "A verified phone number is required."}}}
 
-	err := s.BotSend(ctx, ownerID.String(), "woof", "twitch", announcer.PurposeCommand)
+	err := s.BotSend(ctx, ownerID.String(), "woof", "twitch", announcer.PurposeCommand, "")
 	require.Error(t, err, "the wrapper never hides a failure from the caller")
 	got, err := s.Failures(ctx, ownerID)
 	require.NoError(t, err)
@@ -57,7 +57,7 @@ func TestSendStatusRemembersTheLastFailure(t *testing.T) {
 	assert.False(t, got[0].At.IsZero())
 
 	out.sendErr = nil
-	require.NoError(t, s.BotSend(ctx, ownerID.String(), "woof", "twitch", announcer.PurposeCommand))
+	require.NoError(t, s.BotSend(ctx, ownerID.String(), "woof", "twitch", announcer.PurposeCommand, ""))
 	got, err = s.Failures(ctx, ownerID)
 	require.NoError(t, err)
 	assert.Empty(t, got)
@@ -69,10 +69,10 @@ func TestSendStatusUnstructuredFailure(t *testing.T) {
 	s, out := newSendStatusTest(t)
 	ctx := context.Background()
 	out.sendErr = errors.New("bot-send endpoint returned 502: upstream connect error")
-	_ = s.BotSend(ctx, ownerID.String(), "woof", "kick", announcer.PurposeTimer)
+	_ = s.BotSend(ctx, ownerID.String(), "woof", "kick", announcer.PurposeTimer, "")
 
 	out.sendErr = &announcer.BotSendError{}
-	_ = s.BotSend(ctx, ownerID.String(), "woof", "youtube", announcer.PurposeCommand)
+	_ = s.BotSend(ctx, ownerID.String(), "woof", "youtube", announcer.PurposeCommand, "")
 
 	got, err := s.Failures(ctx, ownerID)
 	require.NoError(t, err)

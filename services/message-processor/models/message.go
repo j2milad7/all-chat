@@ -27,6 +27,7 @@ type RawChatMessage struct {
 	Platform    string            `json:"platform"`
 	OverlayID   string            `json:"overlay_id,omitempty"`
 	ChannelID   string            `json:"channel_id"`
+	StreamID    string            `json:"stream_id,omitempty"`
 	ChannelName string            `json:"channel_name,omitempty"`
 	UserID      string            `json:"user_id"`
 	Username    string            `json:"username"`

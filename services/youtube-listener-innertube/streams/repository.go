@@ -127,6 +127,12 @@ func (r *Repository) SetStreamState(ctx context.Context, channelID, videoID, ove
 		)
 		return fmt.Errorf("set stream state: %w", err)
 	}
+	// Preserve the legacy channel key for moderation and manual sends, but give
+	// timers one expiring entry per simultaneous live (also refreshed on heartbeat).
+	activeKey := fmt.Sprintf("youtube:stream:active:%s:%s", channelID, videoID)
+	if err := r.redisClient.Set(ctx, activeKey, liveChatID, streamStateTTL).Err(); err != nil {
+		return fmt.Errorf("set per-video stream state: %w", err)
+	}
 	return nil
 }
 

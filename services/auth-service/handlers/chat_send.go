@@ -738,12 +738,23 @@ func (h *ChatSendHandler) sendStreamerTwitchMessage(ctx context.Context, user *m
 
 // sendStreamerYouTubeMessage sends a message to YouTube live chat as the streamer
 func (h *ChatSendHandler) sendStreamerYouTubeMessage(ctx context.Context, user *models.User, message string) error {
+	return h.sendStreamerYouTubeMessageForVideo(ctx, user, message, "")
+}
+
+// sendStreamerYouTubeMessageForVideo posts to the exact live containing the
+// original command, avoiding the ambiguous channel-level cache.
+func (h *ChatSendHandler) sendStreamerYouTubeMessageForVideo(ctx context.Context, user *models.User, message, videoID string) error {
 	channelID, err := h.getActiveYouTubeChannelID(ctx, user.ID)
 	if err != nil {
 		return fmt.Errorf("failed to get YouTube channel ID: %w", err)
 	}
 
-	liveChatID, err := h.getYouTubeLiveChatID(ctx, channelID)
+	var liveChatID string
+	if videoID != "" {
+		liveChatID, err = h.getYouTubeLiveChatIDFromVideoID(ctx, videoID)
+	} else {
+		liveChatID, err = h.getYouTubeLiveChatID(ctx, channelID)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to get live chat ID: %w", err)
 	}

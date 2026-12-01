@@ -155,3 +155,27 @@ func TestManager_streamStatesToRefresh(t *testing.T) {
 		t.Errorf("unexpected snapshot: %+v", states[0])
 	}
 }
+
+// A second YouTube broadcast must not overwrite the first timer destination.
+func TestYouTubeTimerFanout_IndependentPerVideoCache(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rc := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer rc.Close()
+	repo := NewRepository(rc, zap.NewNop())
+	ctx := context.Background()
+	for video, chat := range map[string]string{"video-one": "chat-one", "video-two": "chat-two"} {
+		if err := repo.SetStreamState(ctx, "UC-timer", video, "overlay-1", chat); err != nil {
+			t.Fatalf("SetStreamState(%s): %v", video, err)
+		}
+	}
+	for video, expected := range map[string]string{"video-one": "chat-one", "video-two": "chat-two"} {
+		key := "youtube:stream:active:UC-timer:" + video
+		actual, err := rc.Get(ctx, key).Result()
+		if err != nil || actual != expected {
+			t.Errorf("per-video cache %s = %q, err %v; want %q", key, actual, err, expected)
+		}
+		if ttl := rc.TTL(ctx, key).Val(); ttl <= 0 {
+			t.Errorf("per-video cache %s has no TTL: %v", key, ttl)
+		}
+	}
+}
