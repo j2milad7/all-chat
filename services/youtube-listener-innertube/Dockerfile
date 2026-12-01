@@ -1,5 +1,8 @@
 # Build stage
-FROM golang:1.27.4-alpine AS builder
+# Build the Go binary on the native builder architecture. Buildx supplies
+# TARGETARCH separately for amd64 and arm64; no Go compilation under QEMU.
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS builder
+ARG TARGETARCH
 
 # Install build dependencies
 RUN apk add --no-cache git ca-certificates
@@ -15,7 +18,7 @@ WORKDIR /build/services/youtube-listener-innertube
 RUN go mod download
 
 # Build the application
-RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -ldflags '-extldflags "-static"' -o youtube-listener-innertube ./cmd
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags='-s -w' -o youtube-listener-innertube ./cmd
 
 # Runtime stage: distroless static (ADR-0092). No shell or package manager;
 # ships CA certificates and tzdata. UID 1000 matches runAsUser in the k8s manifests.

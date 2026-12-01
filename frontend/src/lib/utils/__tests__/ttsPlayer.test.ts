@@ -1003,3 +1003,84 @@ describe('destroy + updateSettings', () => {
     expect(mockSpeak).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('createTTSPlayer - browser speech recovery', () => {
+  it('moves on to the next message when the browser never fires onend', async () => {
+    vi.useFakeTimers()
+    autoResolveOnEnd = false
+    const p = createTTSPlayer(defaultSettings)
+    p.speak(makeMessage({ id: 'a', message: { text: 'first', emotes: [] } }))
+    p.speak(
+      makeMessage({
+        id: 'b',
+        user: { id: '2', username: 'bob', display_name: 'Bob', badges: [] },
+        message: { text: 'second', emotes: [] },
+      })
+    )
+    await flushMicrotasks()
+    expect(mockSpeak).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mockCancel).toHaveBeenCalled()
+    expect(mockSpeak).toHaveBeenCalledTimes(2)
+    expect(lastUtterance?.text).toBe('second')
+  })
+
+  it('does not cancel before speaking when nothing is playing', async () => {
+    const p = createTTSPlayer(defaultSettings)
+    p.speak(makeMessage())
+    await flushMicrotasks()
+    expect(mockSpeak).toHaveBeenCalledTimes(1)
+    expect(mockCancel).not.toHaveBeenCalled()
+  })
+
+  it('reads a message in another script with a voice for that script', async () => {
+    mockGetVoices.mockImplementation((): MockVoice[] => [
+      { voiceURI: 'fa-online', name: 'Microsoft Farid Online (Natural) - Persian', lang: 'fa-IR' },
+      { voiceURI: 'en-local', name: 'Local English', lang: 'en-US' },
+      { voiceURI: 'en-online', name: 'Microsoft Aria Online (Natural) - English', lang: 'en-US' },
+    ])
+    const p = createTTSPlayer({ ...defaultSettings, voice_uri: 'fa-online' })
+
+    p.speak(makeMessage({ id: 'fa', message: { text: 'سلام چطوری', emotes: [] } }))
+    await flushMicrotasks()
+    expect(lastUtterance?.voice?.voiceURI).toBe('fa-online')
+
+    p.speak(
+      makeMessage({
+        id: 'en',
+        user: { id: '2', username: 'bob', display_name: 'Bob', badges: [] },
+        message: { text: 'salam khubi?', emotes: [] },
+      })
+    )
+    await flushMicrotasks()
+    expect(lastUtterance?.voice?.voiceURI).toBe('en-online')
+  })
+
+  it('keeps the configured voice when no voice fits the message script', async () => {
+    mockGetVoices.mockImplementation((): MockVoice[] => [
+      { voiceURI: 'fa-online', name: 'Farid', lang: 'fa-IR' },
+    ])
+    const p = createTTSPlayer({ ...defaultSettings, voice_uri: 'fa-online' })
+    p.speak(makeMessage({ message: { text: 'hello', emotes: [] } }))
+    await flushMicrotasks()
+    expect(lastUtterance?.voice?.voiceURI).toBe('fa-online')
+  })
+
+  it('waits for voices that load after the page before the first message', async () => {
+    vi.useFakeTimers()
+    let loaded = false
+    mockGetVoices.mockImplementation((): MockVoice[] =>
+      loaded ? [{ voiceURI: 'fa-online', name: 'Farid', lang: 'fa-IR' }] : []
+    )
+    const p = createTTSPlayer({ ...defaultSettings, voice_uri: 'fa-online' })
+    p.speak(makeMessage({ message: { text: 'سلام', emotes: [] } }))
+    await flushMicrotasks()
+    expect(mockSpeak).not.toHaveBeenCalled()
+
+    loaded = true
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(mockSpeak).toHaveBeenCalledTimes(1)
+    expect(lastUtterance?.voice?.voiceURI).toBe('fa-online')
+  })
+})

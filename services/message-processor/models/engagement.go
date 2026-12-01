@@ -75,6 +75,7 @@ type CommandJob struct {
 	MessageID string    `json:"message_id"`
 	Platform  string    `json:"platform"`
 	ChannelID string    `json:"channel_id"`
+	StreamID  string    `json:"stream_id,omitempty"` // originating YouTube video ID
 	UserID    string    `json:"user_id"`
 	Username  string    `json:"username"`
 	Text      string    `json:"text"`

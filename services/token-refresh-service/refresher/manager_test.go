@@ -61,6 +61,10 @@ type fakeRepo struct {
 
 	updatedTwitchLinks []updatedTwitchLinkCall
 
+	// kick_oauth_tokens rows (token_type "kick_link"); see kick_link_test.go.
+	updatedKickLinks []kickLinkCall
+	markedKickLinks  []kickLinkCall
+
 	// Delegated-moderator credentials (ADR-0048).
 	modCredentials     []*repository.ExpiringToken
 	updatedModCreds    []updatedModCredCall

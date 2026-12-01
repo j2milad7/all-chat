@@ -145,7 +145,8 @@ func (r *Repository) AlertsOverlays(ctx context.Context, userID uuid.UUID) ([]uu
 // chatSourceMatch matches a chat source row s against a raw message's channel ($2).
 // Kick listeners stamp the slug (channel_handle, else channel_name) rather than
 // channel_id, so Kick matches either.
-const chatSourceMatch = `s.platform = $1 AND s.is_active AND (LOWER(s.channel_id) = LOWER($2)
+// Headless commands must match sources before their listener marks them as polling.
+const chatSourceMatch = `s.platform = $1 AND o.is_active AND (LOWER(s.channel_id) = LOWER($2)
 	OR (s.platform = 'kick' AND LOWER(COALESCE(s.channel_handle, s.channel_name)) = LOWER($2)))`
 
 // channelOwned decides whether the matched channel is the overlay owner's own channel
@@ -223,7 +224,8 @@ func (r *Repository) ChatCommandChannels(ctx context.Context) ([]string, error) 
 	rows, err := r.db.Query(ctx, `SELECT DISTINCT s.platform, s.channel_id,
 			COALESCE(s.channel_handle, s.channel_name, '')
 		FROM overlay_chat_sources s JOIN overlays o ON o.id = s.overlay_id
-		WHERE s.is_active AND s.platform <> $1
+		WHERE o.is_active
+		  AND s.platform <> $1
 		  AND (EXISTS (SELECT 1 FROM chat_commands c WHERE c.user_id = o.user_id AND c.enabled)
 		   OR EXISTS (SELECT 1 FROM chat_timers t WHERE t.user_id = o.user_id
 			AND t.enabled AND t.min_messages IS NOT NULL))`,

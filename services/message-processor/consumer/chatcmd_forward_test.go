@@ -86,6 +86,34 @@ func TestChatCommandForwarding(t *testing.T) {
 
 // The refresher replaces the set wholesale, so a channel whose last command was
 // deleted stops forwarding.
+func TestYouTubeCommandRouting_ForwardsOriginalVideoID(t *testing.T) {
+	mr := miniredis.RunT(t)
+	ctx := context.Background()
+	c := newChatCmdTestConsumer(t, mr)
+	_, err := mr.SAdd(models.ChatCommandChannelsKey, "youtube:uc-example")
+	require.NoError(t, err)
+	c.refreshChatCommandChannels(ctx)
+
+	for _, row := range []struct{ messageID, videoID string }{
+		{"msg-first", "video-first"},
+		{"msg-second", "video-second"},
+	} {
+		c.forwardEngagementNow(ctx, &models.RawChatMessage{
+			MessageID: row.messageID, Platform: "youtube", ChannelID: "UC-example",
+			StreamID: row.videoID, UserID: "viewer", Username: "viewer",
+			Text: "!hello", Tags: map[string]string{},
+		})
+	}
+	entries, err := c.client.XRange(ctx, models.StreamChatCommands, "-", "+").Result()
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+	for i, want := range []string{"video-first", "video-second"} {
+		var job models.CommandJob
+		require.NoError(t, json.Unmarshal([]byte(entries[i].Values[models.FieldEngagementData].(string)), &job))
+		assert.Equal(t, want, job.StreamID)
+	}
+}
+
 func TestChatCommandChannelsRefreshDropsRemoved(t *testing.T) {
 	mr, err := miniredis.Run()
 	require.NoError(t, err)

@@ -105,8 +105,8 @@ type fakeTimerOutput struct {
 }
 
 func (f *fakeTimerOutput) Clip(_ context.Context, _ string) (string, error) { return "", nil }
-func (f *fakeTimerOutput) BotSend(_ context.Context, userID, message, platform string, purpose announcer.SendPurpose) error {
-	if purpose != announcer.PurposeTimer {
+func (f *fakeTimerOutput) BotSend(_ context.Context, userID, message, platform string, purpose announcer.SendPurpose, videoID string) error {
+	if purpose != announcer.PurposeTimer || videoID != "" {
 		return assert.AnError
 	}
 	f.sent = append(f.sent, sentTimer{userID, message, platform})

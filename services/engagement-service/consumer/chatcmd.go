@@ -51,6 +51,8 @@ const (
 	echoTTL = 60 * time.Second
 	// seenTTL outlives the spread of one message's per-overlay copies (Kick).
 	seenTTL = 5 * time.Minute
+	youtubeSeenTTL = 24 * time.Hour // YouTube can replay messages well after 5m
+	youtubeEchoTTL = 24 * time.Hour // late echoes must not recursively trigger bot sends
 
 	clipFailedText = "(clip failed)"
 )
@@ -64,7 +66,7 @@ type chatCmdStore interface {
 
 // chatOutput is auth-service's send and clip paths (announcer.Announcer).
 type chatOutput interface {
-	BotSend(ctx context.Context, userID, message, platform string, purpose announcer.SendPurpose) error
+	BotSend(ctx context.Context, userID, message, platform string, purpose announcer.SendPurpose, videoID string) error
 	Clip(ctx context.Context, userID string) (string, error)
 }
 
@@ -198,12 +200,12 @@ func chattimerLinesKey(owner uuid.UUID) string { return "chattimer:lines:" + own
 // is not a viewer's line and must not count. Without a message id there is nothing
 // to collapse on; the line counts as best-effort.
 func (c *ChatCommandConsumer) countTimerLine(ctx context.Context, owner uuid.UUID, job mpmodels.CommandJob) {
-	if n, err := c.rdb.Exists(ctx, echoKey(owner, job.Text)).Result(); err != nil || n > 0 {
+	if c.isOwnEcho(ctx, owner, job) {
 		return
 	}
 	if job.MessageID != "" {
 		seen := "chattimer:seen:" + owner.String() + ":" + job.Platform + ":" + job.MessageID
-		ok, err := c.rdb.SetNX(ctx, seen, 1, seenTTL).Result()
+		ok, err := c.rdb.SetNX(ctx, seen, 1, seenTTLFor(job.Platform)).Result()
 		if err != nil || !ok {
 			return
 		}
@@ -241,12 +243,12 @@ func (c *ChatCommandConsumer) commandsFor(ctx context.Context, platform, channel
 // command: not an echo of the streamer's own reply, not a second copy of a message
 // already handled, and not inside the command's cooldown.
 func (c *ChatCommandConsumer) claim(ctx context.Context, owner, cmdID uuid.UUID, cooldown int, job mpmodels.CommandJob) bool {
-	if n, err := c.rdb.Exists(ctx, echoKey(owner, job.Text)).Result(); err != nil || n > 0 {
+	if c.isOwnEcho(ctx, owner, job) {
 		return false
 	}
 	if job.MessageID != "" {
 		key := "chatcmd:seen:" + owner.String() + ":" + job.Platform + ":" + job.MessageID
-		if ok, err := c.rdb.SetNX(ctx, key, 1, seenTTL).Result(); err != nil || !ok {
+		if ok, err := c.rdb.SetNX(ctx, key, 1, seenTTLFor(job.Platform)).Result(); err != nil || !ok {
 			return false
 		}
 	}
@@ -296,8 +298,9 @@ func (c *ChatCommandConsumer) run(ctx context.Context, o repository.ChannelComma
 		text, _ := chatcmd.Render(cmd.Response, vars)
 		reply = chatcmd.Line(text)
 	}
-	if sendable && reply != "" {
-		c.send(ctx, o.UserID, reply, job.Platform)
+	// Missing YouTube origin metadata must never post to a different concurrent live.
+	if sendable && reply != "" && (job.Platform != "youtube" || job.StreamID != "") {
+		c.send(ctx, o.UserID, reply, job.Platform, job.StreamID)
 	}
 	if hasAlert {
 		c.showAlert(ctx, o.UserID, cmd, job, vars, reply)
@@ -307,11 +310,16 @@ func (c *ChatCommandConsumer) run(ctx context.Context, o repository.ChannelComma
 // send posts a command reply through the sender the streamer chose (All-Chat Bot by
 // default, ADR-0081) and registers it as this account's own output, so a keyword
 // trigger inside the reply cannot fire on its echo.
-func (c *ChatCommandConsumer) send(ctx context.Context, ownerID uuid.UUID, text, platform string) {
+func (c *ChatCommandConsumer) send(ctx context.Context, ownerID uuid.UUID, text, platform, videoID string) {
 	if err := c.rdb.Set(ctx, echoKey(ownerID, text), 1, echoTTL).Err(); err != nil {
 		return // without the echo guard a self-matching reply could loop
 	}
-	if err := c.out.BotSend(ctx, ownerID.String(), text, platform, announcer.PurposeCommand); err != nil {
+	if platform == "youtube" {
+		if err := c.rdb.Set(ctx, youtubeEchoKey(ownerID, text), 1, youtubeEchoTTL).Err(); err != nil {
+			return // fail closed: a delayed YouTube echo could loop
+		}
+	}
+	if err := c.out.BotSend(ctx, ownerID.String(), text, platform, announcer.PurposeCommand, videoID); err != nil {
 		c.log.Info("chat command reply failed", zap.String("user", ownerID.String()), zap.String("platform", platform), zap.Error(err))
 	}
 }
@@ -355,6 +363,27 @@ func (c *ChatCommandConsumer) showAlert(ctx context.Context, ownerID uuid.UUID, 
 	}
 }
 
+// seenTTLFor extends only YouTube's replay guard; Twitch and Kick are unchanged.
+func seenTTLFor(platform string) time.Duration {
+	if platform == "youtube" {
+		return youtubeSeenTTL
+	}
+	return seenTTL
+}
+
+func youtubeEchoKey(owner uuid.UUID, text string) string {
+	return "youtube:" + echoKey(owner, text)
+}
+
+func (c *ChatCommandConsumer) isOwnEcho(ctx context.Context, owner uuid.UUID, job mpmodels.CommandJob) bool {
+	keys := []string{echoKey(owner, job.Text)}
+	if job.Platform == "youtube" {
+		keys = append(keys, youtubeEchoKey(owner, job.Text))
+	}
+	n, err := c.rdb.Exists(ctx, keys...).Result()
+	return err != nil || n > 0
+}
+
 // echoKey identifies a reply text the streamer's account just posted, normalized the
 // way chatcmd.Line and the platforms normalize it.
 func echoKey(owner uuid.UUID, text string) string {
@@ -366,5 +395,9 @@ func echoKey(owner uuid.UUID, text string) string {
 // guard command replies use, so a keyword trigger inside a timer post (ADR-0081)
 // cannot fire on its own echo. The timer scheduler calls it before the send.
 func (c *ChatCommandConsumer) RegisterEcho(ctx context.Context, owner uuid.UUID, text string) error {
-	return c.rdb.Set(ctx, echoKey(owner, text), 1, echoTTL).Err()
+	if err := c.rdb.Set(ctx, echoKey(owner, text), 1, echoTTL).Err(); err != nil {
+		return err
+	}
+	// Timers may send on YouTube too; protect their delayed echoes.
+	return c.rdb.Set(ctx, youtubeEchoKey(owner, text), 1, youtubeEchoTTL).Err()
 }

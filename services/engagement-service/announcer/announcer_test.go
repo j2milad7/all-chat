@@ -139,13 +139,13 @@ func TestClipAndBotSend(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "stream_offline")
 
-	require.NoError(t, a.BotSend(context.Background(), "u1", "hi", "kick", PurposeCommand))
+	require.NoError(t, a.BotSend(context.Background(), "u1", "hi", "kick", PurposeCommand, ""))
 	assert.Equal(t, []string{"/internal/twitch/clip", "/internal/twitch/clip", "/internal/chat/bot-send"}, paths)
 
 	disabled := New(stubStore{}, "", "https://allch.at", nil, zap.NewNop())
 	_, err = disabled.Clip(context.Background(), "u1")
 	assert.ErrorIs(t, err, ErrDisabled)
-	assert.ErrorIs(t, disabled.BotSend(context.Background(), "u1", "hi", "kick", PurposeCommand), ErrDisabled)
+	assert.ErrorIs(t, disabled.BotSend(context.Background(), "u1", "hi", "kick", PurposeCommand, ""), ErrDisabled)
 }
 
 // A timer post travels the same bot-send route with the timer purpose, so
@@ -166,12 +166,29 @@ func TestBotSendTimerPurpose(t *testing.T) {
 	defer srv.Close()
 
 	a := New(stubStore{}, srv.URL, "https://allch.at", svcKeys, zap.NewNop())
-	require.NoError(t, a.BotSend(context.Background(), "u1", "gg", "twitch", PurposeTimer))
+	require.NoError(t, a.BotSend(context.Background(), "u1", "gg", "twitch", PurposeTimer, ""))
 	assert.Equal(t, "timer", purpose)
 }
 
 // A bot send that posted nothing returns each platform's outcome, so the caller
 // can show the streamer why (ADR-0081): who sent it and what the platform said.
+func TestYouTubeCommandRouting_AnnouncerPassesVideoID(t *testing.T) {
+	t.Setenv("SERVICE_JWT_SECRET_V1", "test-service-secret-0123456789-abcdefghijklmnop")
+	keys, err := sharedAuth.NewKeyChainFromEnv("SERVICE_JWT_SECRET")
+	require.NoError(t, err)
+	var got botSendRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/internal/chat/bot-send", r.URL.Path)
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&got))
+		_, _ = io.WriteString(w, `{"success":true,"results":[{"platform":"youtube","success":true}]}`)
+	}))
+	defer srv.Close()
+	a := New(stubStore{}, srv.URL, "https://allch.at", keys, zap.NewNop())
+	require.NoError(t, a.BotSend(context.Background(), "u1", "hello", "youtube", PurposeCommand, "video-one"))
+	assert.Equal(t, "video-one", got.VideoID)
+	assert.Equal(t, []string{"youtube"}, got.Platforms)
+}
+
 func TestBotSendNotDeliveredCarriesTheResults(t *testing.T) {
 	t.Setenv("SERVICE_JWT_SECRET_V1", "test-service-secret-0123456789-abcdefghijklmnop")
 	svcKeys, err := sharedAuth.NewKeyChainFromEnv("SERVICE_JWT_SECRET")
@@ -183,7 +200,7 @@ func TestBotSendNotDeliveredCarriesTheResults(t *testing.T) {
 	defer srv.Close()
 
 	a := New(stubStore{}, srv.URL, "https://allch.at", svcKeys, zap.NewNop())
-	err = a.BotSend(context.Background(), "u1", "gg", "twitch", PurposeCommand)
+	err = a.BotSend(context.Background(), "u1", "gg", "twitch", PurposeCommand, "")
 	var notDelivered *BotSendError
 	require.ErrorAs(t, err, &notDelivered)
 	assert.Equal(t, []SendResult{{Platform: "twitch", Sender: "allchat_bot", ErrorKind: "message_dropped",

@@ -51,6 +51,9 @@ type recordingTransport struct {
 	tokenBody string
 	// chatBody, when set, is served for Helix chat/messages sends.
 	chatBody string
+	// Video-specific Data API fixtures for multi-live command routing tests.
+	youtubeVideoChats map[string]string
+	youtubeSentBodies []string // preserve same-URL POST bodies in order for tests
 }
 
 type chatCall struct {
@@ -98,6 +101,14 @@ func (t *recordingTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 			}
 			if strings.Contains(r.URL.String(), "helix/chat/messages") && t.chatBody != "" {
 				respBody = t.chatBody
+			}
+			if r.URL.Path == "/youtube/v3/videos" && t.youtubeVideoChats != nil {
+				if chatID, ok := t.youtubeVideoChats[r.URL.Query().Get("id")]; ok {
+					respBody = `{"items":[{"liveStreamingDetails":{"activeLiveChatId":"` + chatID + `"}}]}`
+				}
+			}
+			if strings.Contains(r.URL.Path, "/liveChat/messages") {
+				t.youtubeSentBodies = append(t.youtubeSentBodies, body)
 			}
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(respBody)), Header: http.Header{}}, nil
 		}
@@ -517,6 +528,107 @@ func TestHandleInternalBotSend_NoKickIdentitySkipsKick(t *testing.T) {
 	assert.Empty(t, calls)
 }
 
+func TestYouTubeCommandRouting_SendsEachReplyToItsOriginatingLive(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rc := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rc.Close() })
+	// The shared channel cache points to the *wrong* live on purpose.
+	require.NoError(t, mr.Set("youtube:stream:state:"+botYtChannel,
+		`{"live_chat_id":"wrong-second-chat","is_live":true}`))
+	transport := &recordingTransport{
+		prefixes: []string{"https://www.googleapis.com/"},
+		youtubeVideoChats: map[string]string{
+			"video-one": "chat-one",
+			"video-two": "chat-two",
+		},
+	}
+	h := &ChatSendHandler{
+		log: zap.NewNop(), httpClient: &http.Client{Transport: transport},
+		redisClient: rc, youtubeProvider: new(MockOAuthProvider),
+		ytBotChatChannel: botYtChannel,
+	}
+	acct := &repository.ChatBotAccount{
+		Platform: "youtube", AccessToken: "bot-token",
+		TokenExpiresAt: timePtr(time.Now().Add(time.Hour)),
+	}
+	user := streamerFixture("u1")
+	for _, row := range []struct{ videoID, text string }{
+		{"video-one", "first reply"}, {"video-two", "second reply"},
+	} {
+		require.NoError(t, h.sendBotYouTubeMessage(context.Background(), acct, user,
+			row.text, BotSendPurposeCommand, row.videoID))
+	}
+	var delivered []string
+	for _, body := range transport.youtubeSentBodies {
+		var payload struct {
+			Snippet struct {
+				LiveChatID string `json:"liveChatId"`
+			} `json:"snippet"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &payload))
+		delivered = append(delivered, payload.Snippet.LiveChatID)
+	}
+	assert.Equal(t, []string{"chat-one", "chat-two"}, delivered)
+	assert.Equal(t, 4, len(transport.responses), "one videos.list + one send per command")
+
+	// Missing video metadata may drop a reply but cannot target another live.
+	err := h.sendBotYouTubeMessage(context.Background(), acct, user, "unknown",
+		BotSendPurposeCommand, "")
+	require.Error(t, err)
+	assert.Equal(t, 4, len(transport.responses))
+}
+
+func TestYouTubeCommandRouting_RejectsMissingOriginBeforeSenderSelection(t *testing.T) {
+	h := &ChatSendHandler{}
+	result := h.botSendOnePlatform(context.Background(), streamerFixture("u1"),
+		"youtube", "hello", BotSendPurposeCommand, false, true, "")
+	assert.False(t, result.Success)
+	assert.Equal(t, string(sendErrOffline), result.ErrorKind)
+}
+
+func TestYouTubeTimerFanout_SendsToBothActiveLives(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rc := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rc.Close() })
+	const channel = "UC-timer-test"
+	for video, chat := range map[string]string{"video-one": "chat-one", "video-two": "chat-two"} {
+		require.NoError(t, rc.Set(context.Background(), "youtube:stream:active:"+channel+":"+video, chat, 2*time.Minute).Err())
+	}
+	require.NoError(t, mr.Set("youtube:stream:state:"+channel, `{"live_chat_id":"wrong-chat","is_live":true}`))
+	transport := &recordingTransport{
+		prefixes: []string{"https://www.googleapis.com/"},
+		youtubeVideoChats: map[string]string{"video-one": "chat-one", "video-two": "chat-two"},
+	}
+	acct := &repository.ChatBotAccount{Platform: "youtube", AccessToken: "bot-token",
+		TokenExpiresAt: timePtr(time.Now().Add(time.Hour))}
+	h := &ChatSendHandler{log: zap.NewNop(), httpClient: &http.Client{Transport: transport},
+		redisClient: rc, youtubeProvider: new(MockOAuthProvider), ytBotChatChannel: channel,
+		botRepo: &stubBotStore{global: map[string]*repository.ChatBotAccount{"youtube": acct}}}
+	user := streamerFixture("u1")
+	res := h.botSendOnePlatform(context.Background(), user, "youtube", "donate", BotSendPurposeTimer, false, true, "")
+	require.True(t, res.Success, "%+v", res)
+	require.Len(t, transport.youtubeSentBodies, 2)
+	for i, chat := range []string{"chat-one", "chat-two"} {
+		var msg struct { Snippet struct { LiveChatID string `json:"liveChatId"` } `json:"snippet"` }
+		require.NoError(t, json.Unmarshal([]byte(transport.youtubeSentBodies[i]), &msg))
+		assert.Equal(t, chat, msg.Snippet.LiveChatID)
+	}
+	// Ended videos expire independently; never post the next timer to them.
+	mr.FastForward(2*time.Minute+time.Second)
+	require.NoError(t, rc.Set(context.Background(), "youtube:stream:active:"+channel+":video-two", "chat-two", 2*time.Minute).Err())
+	res = h.botSendOnePlatform(context.Background(), user, "youtube", "donate", BotSendPurposeTimer, false, true, "")
+	require.True(t, res.Success, "%+v", res)
+	require.Len(t, transport.youtubeSentBodies, 3)
+	var last struct { Snippet struct { LiveChatID string `json:"liveChatId"` } `json:"snippet"` }
+	require.NoError(t, json.Unmarshal([]byte(transport.youtubeSentBodies[2]), &last))
+	assert.Equal(t, "chat-two", last.Snippet.LiveChatID)
+	mr.FastForward(2*time.Minute+time.Second)
+	res = h.botSendOnePlatform(context.Background(), user, "youtube", "donate", BotSendPurposeTimer, false, true, "")
+	assert.False(t, res.Success)
+	assert.Equal(t, string(sendErrOffline), res.ErrorKind)
+	assert.Len(t, transport.youtubeSentBodies, 3)
+}
+
 func TestSendBotYouTubeMessage_TimerUsesOnlyRedisStreamState(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rc := redis.NewClient(&redis.Options{Addr: mr.Addr()})
@@ -557,7 +669,7 @@ func TestSendBotYouTubeMessage_TimerUsesOnlyRedisStreamState(t *testing.T) {
 		return h.getYouTubeLiveChatIDFromRedis(ctx, channelID)
 	}
 
-	require.NoError(t, h.sendBotYouTubeMessage(context.Background(), acct, user, "timer msg", BotSendPurposeTimer))
+	require.NoError(t, h.sendBotYouTubeMessage(context.Background(), acct, user, "timer msg", BotSendPurposeTimer, ""))
 	calls := transport.chatCalls()
 	require.Len(t, calls, 1)
 	assert.Equal(t, "Bearer bot-token", calls[0].authorization)
@@ -594,7 +706,7 @@ func TestSendBotYouTubeMessage_TimerOfflineStaysRedisOnly(t *testing.T) {
 		return h.getYouTubeLiveChatIDFromRedis(ctx, channelID)
 	}
 
-	err := h.sendBotYouTubeMessage(context.Background(), acct, user, "timer msg", BotSendPurposeTimer)
+	err := h.sendBotYouTubeMessage(context.Background(), acct, user, "timer msg", BotSendPurposeTimer, "")
 	require.Error(t, err)
 	se, ok := err.(*streamerSendError)
 	require.True(t, ok, "an offline channel is a typed stream_offline failure, not a raw upstream one: %+v", err)
@@ -644,7 +756,7 @@ func TestRefreshBotTokenStoreCall_YouTubeRefresh(t *testing.T) {
 		return "LC_fake", nil
 	}
 
-	require.NoError(t, h.sendBotYouTubeMessage(context.Background(), acct, user, "timer msg", BotSendPurposeTimer))
+	require.NoError(t, h.sendBotYouTubeMessage(context.Background(), acct, user, "timer msg", BotSendPurposeTimer, ""))
 
 	require.NotNil(t, store.refreshed)
 	assert.Equal(t, "youtube", store.refreshed.platform)

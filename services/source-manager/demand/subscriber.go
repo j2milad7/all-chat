@@ -58,6 +58,7 @@ type DemandUpdate struct {
 // Defined here so tests can inject a mock without importing the full registry package.
 type sourceRepository interface {
 	GetSourcesForOverlays(ctx context.Context, overlayIDs []string) ([]*models.ActiveSource, error)
+	GetAllActiveSources(ctx context.Context) ([]*models.ActiveSource, error)
 }
 
 // sourceChangeEvent mirrors the PostgreSQL NOTIFY payload from chat_source_change_trigger.
@@ -137,32 +138,60 @@ func (s *OverlayDemandSubscriber) buildDemandFromKeys(ctx context.Context) (map[
 	overlayIDs := make([]string, 0)
 	iter := s.redisClient.Scan(ctx, 0, "overlay:connected:*", 256).Iterator()
 	for iter.Next(ctx) {
-		// key format: overlay:connected:{overlay_id}
-		overlayID := strings.TrimPrefix(iter.Val(), "overlay:connected:")
-		if overlayID != "" {
-			overlayIDs = append(overlayIDs, overlayID)
+		id := strings.TrimPrefix(iter.Val(), "overlay:connected:")
+		if id != "" {
+			overlayIDs = append(overlayIDs, id)
 		}
 	}
 	if err := iter.Err(); err != nil {
 		return nil, err
 	}
-
-	demand := make(map[string][]DemandSource)
-	if len(overlayIDs) == 0 {
-		return demand, nil
-	}
-
-	sources, err := s.repo.GetSourcesForOverlays(ctx, overlayIDs)
+	// Commands and message-count timers require capture without OBS Dock.
+	// Engagement-service synchronizes the set from enabled command/timer rows.
+	members, err := s.redisClient.SMembers(ctx, "chatcmd:channels").Result()
 	if err != nil {
 		return nil, err
 	}
-	for _, src := range sources {
+	headless := make(map[string]struct{}, len(members))
+	for _, member := range members {
+		headless[strings.ToLower(member)] = struct{}{}
+	}
+	demand := make(map[string][]DemandSource)
+	seen := make(map[string]bool)
+	add := func(src *models.ActiveSource) {
+		if seen[src.ID] {
+			return
+		}
+		seen[src.ID] = true
 		demand[src.OverlayID] = append(demand[src.OverlayID], DemandSource{
-			SourceID:  src.ID,
-			ChannelID: src.ChannelID,
-			Platform:  src.Platform,
-			OverlayID: src.OverlayID,
+			SourceID: src.ID, ChannelID: src.ChannelID,
+			Platform: src.Platform, OverlayID: src.OverlayID,
 		})
+	}
+	if len(overlayIDs) > 0 {
+		sources, err := s.repo.GetSourcesForOverlays(ctx, overlayIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, src := range sources {
+			add(src)
+		}
+	}
+	if len(headless) > 0 {
+		// Repository only returns enabled overlays belonging to non-banned users;
+		// listener-maintained source.is_active must not gate command capture.
+		sources, err := s.repo.GetAllActiveSources(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, src := range sources {
+			switch src.Platform {
+			case "twitch", "kick", "youtube":
+				if _, ok := headless[strings.ToLower(src.Platform+":"+src.ChannelID)]; ok {
+					add(src)
+				}
+			}
+		}
 	}
 	return demand, nil
 }

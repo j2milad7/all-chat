@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -90,6 +91,7 @@ type InternalBotSendRequest struct {
 	Message   string         `json:"message" binding:"required"`
 	Platforms []string       `json:"platforms" binding:"required"`
 	Purpose   BotSendPurpose `json:"purpose"`
+	VideoID   string         `json:"video_id,omitempty"` // original YouTube live for command reply
 }
 
 // HandleInternalBotSend posts a message to each requested platform as the resolved
@@ -194,7 +196,7 @@ func (h *ChatSendHandler) HandleInternalBotSend(c *gin.Context) {
 	results := make([]BotSendResult, 0, len(targets))
 	anySuccess := false
 	for _, platform := range targets {
-		result := h.botSendOnePlatform(ctx, user, platform, req.Message, req.Purpose, useStreamerSender, twitchBotAllowed)
+		result := h.botSendOnePlatform(ctx, user, platform, req.Message, req.Purpose, useStreamerSender, twitchBotAllowed, req.VideoID)
 		if result.Success {
 			anySuccess = true
 		}
@@ -202,6 +204,38 @@ func (h *ChatSendHandler) HandleInternalBotSend(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"success": anySuccess, "results": results})
+}
+
+// activeYouTubeTimerVideos lists fresh per-video state keys written by the
+// InnerTube listener (2-minute TTL, 30-second refresh). An offline channel
+// needs no YouTube search.list requests and cannot inherit a stale single live.
+func (h *ChatSendHandler) activeYouTubeTimerVideos(ctx context.Context, user *models.User) ([]string, error) {
+	if h.redisClient == nil {
+		return nil, fmt.Errorf("YouTube live stream cache unavailable")
+	}
+	channelID := h.ytBotChatChannel // test seam; production uses active source
+	if h.db != nil {
+		var err error
+		channelID, err = h.getActiveYouTubeChannelID(ctx, user.ID)
+		if err != nil { return nil, err }
+	}
+	if channelID == "" { return nil, nil }
+	prefix := "youtube:stream:active:" + channelID + ":"
+	found := make(map[string]struct{})
+	var cursor uint64
+	for {
+		keys, next, err := h.redisClient.Scan(ctx, cursor, prefix+"*", 100).Result()
+		if err != nil { return nil, fmt.Errorf("scan YouTube active videos: %w", err) }
+		for _, key := range keys {
+			if id := strings.TrimPrefix(key, prefix); id != "" { found[id] = struct{}{} }
+		}
+		cursor = next
+		if cursor == 0 { break }
+	}
+	ids := make([]string, 0, len(found))
+	for id := range found { ids = append(ids, id) }
+	sort.Strings(ids)
+	return ids, nil
 }
 
 // botRepoKnownTwitchScope reports whether the bot store is wired at all; without it
@@ -227,15 +261,52 @@ type botSenderDecision struct {
 // failure (engagement shows it in the command editor), not retried as self.
 func (h *ChatSendHandler) botSendOnePlatform(
 	ctx context.Context, user *models.User, platform, message string,
-	purpose BotSendPurpose, useStreamerSender, twitchBotAllowed bool,
+	purpose BotSendPurpose, useStreamerSender, twitchBotAllowed bool, videoID string,
 ) BotSendResult {
+	if platform == "youtube" && purpose == BotSendPurposeCommand && videoID == "" {
+		return BotSendResult{Platform: platform, Success: false, Sender: botSenderSelf,
+			Error: string(sendErrOffline), ErrorKind: string(sendErrOffline),
+			Detail: "YouTube command reply has no originating video ID"}
+	}
+	if platform == "youtube" && purpose == BotSendPurposeTimer && videoID == "" {
+		// One channel can host several live chats. Select each recent
+		// per-video listener heartbeat; never use the ambiguous channel cache.
+		videoIDs, err := h.activeYouTubeTimerVideos(ctx, user)
+		if err != nil {
+			return BotSendResult{Platform: platform, Sender: botSenderSelf, Error: string(sendErrOffline),
+				ErrorKind: string(sendErrOffline), Detail: err.Error()}
+		}
+		if len(videoIDs) == 0 {
+			return BotSendResult{Platform: platform, Sender: botSenderSelf, Error: string(sendErrOffline),
+				ErrorKind: string(sendErrOffline), Detail: "no live YouTube video in the listener cache"}
+		}
+		var failure BotSendResult
+		var sender string
+		delivered := 0
+		for _, id := range videoIDs {
+			result := h.botSendOnePlatform(ctx, user, platform, message, purpose, useStreamerSender, twitchBotAllowed, id)
+			sender = result.Sender
+			if result.Success {
+				delivered++
+			} else if failure.Platform == "" {
+				failure = result
+			}
+		}
+		if failure.Platform != "" {
+			h.log.Warn("youtube timer not delivered to all live chats",
+				zap.String("user_id", user.ID), zap.Int("delivered", delivered), zap.Int("active_videos", len(videoIDs)))
+			failure.Detail = fmt.Sprintf("delivered to %d/%d active YouTube lives: %s", delivered, len(videoIDs), failure.Detail)
+			return failure
+		}
+		return BotSendResult{Platform: platform, Sender: sender, Success: true}
+	}
 	decision, fallback := h.botSenderFor(ctx, user, platform, twitchBotAllowed)
 	if fallback {
 		// The contract's fallback: the streamer's grant or bot row is missing, so
 		// speak as self instead of failing the send entirely.
 		h.log.Info("bot-send: bot sender unavailable; falling back to self",
 			zap.String("user_id", user.ID), zap.String("platform", platform))
-		return h.botSendAsSelf(ctx, user, platform, message)
+		return h.botSendAsSelf(ctx, user, platform, message, videoID)
 	}
 
 	var sendErr error
@@ -249,7 +320,7 @@ func (h *ChatSendHandler) botSendOnePlatform(
 			sendErr = h.sendAllChatBotKickMessage(ctx, user, message)
 		}
 	case "youtube":
-		sendErr = h.sendBotYouTubeMessage(ctx, decision.acct, user, message, purpose)
+		sendErr = h.sendBotYouTubeMessage(ctx, decision.acct, user, message, purpose, videoID)
 	default:
 		sendErr = fmt.Errorf("unsupported platform %q", platform)
 	}
@@ -267,7 +338,7 @@ func (h *ChatSendHandler) botSendOnePlatform(
 // botSendAsSelf sends under the streamer's identity, reusing the tested
 // streamer-send path wholesale. Used when the user's sender setting is "self" and
 // whenever a bot fallback fires.
-func (h *ChatSendHandler) botSendAsSelf(ctx context.Context, user *models.User, platform, message string) BotSendResult {
+func (h *ChatSendHandler) botSendAsSelf(ctx context.Context, user *models.User, platform, message, videoID string) BotSendResult {
 	var sendErr error
 	switch platform {
 	case "twitch":
@@ -275,7 +346,7 @@ func (h *ChatSendHandler) botSendAsSelf(ctx context.Context, user *models.User, 
 	case "kick":
 		sendErr = h.sendStreamerKickMessage(ctx, user, message)
 	case "youtube":
-		sendErr = h.sendStreamerYouTubeMessage(ctx, user, message)
+		sendErr = h.sendStreamerYouTubeMessageForVideo(ctx, user, message, videoID)
 	default:
 		sendErr = fmt.Errorf("unsupported platform %q", platform)
 	}
@@ -511,7 +582,10 @@ func (h *ChatSendHandler) postKickChat(ctx context.Context, accessToken string, 
 // (youtube:stream:state:{channel}) — the search/videos API fallback costs 100+
 // quota units and would burn real budget on offline channels every timer tick;
 // an offline channel is skipped with stream_offline instead.
-func (h *ChatSendHandler) sendBotYouTubeMessage(ctx context.Context, acct *repository.ChatBotAccount, user *models.User, message string, purpose BotSendPurpose) error {
+func (h *ChatSendHandler) sendBotYouTubeMessage(ctx context.Context, acct *repository.ChatBotAccount, user *models.User, message string, purpose BotSendPurpose, videoID string) error {
+	if purpose == BotSendPurposeCommand && videoID == "" {
+		return &streamerSendError{kind: sendErrOffline, msg: "missing originating YouTube video ID"}
+	}
 	if acct == nil {
 		return fmt.Errorf("no YouTube bot account configured")
 	}
@@ -556,7 +630,14 @@ func (h *ChatSendHandler) sendBotYouTubeMessage(ctx context.Context, acct *repos
 
 	var liveChatID string
 	var err error
-	if h.ytBotChat != nil {
+	if purpose == BotSendPurposeCommand || (purpose == BotSendPurposeTimer && videoID != "") {
+		// Commands and per-video timers target the EXACT live; never use
+		// the channel-level Redis cache, which is ambiguous with concurrent lives.
+		liveChatID, err = h.getYouTubeLiveChatIDFromVideoID(ctx, videoID)
+		if err != nil {
+			return fmt.Errorf("failed to resolve originating YouTube video %s: %w", videoID, err)
+		}
+	} else if h.ytBotChat != nil {
 		// Test seam: a substituted resolver owns the resolution, but production's
 		// contract still applies — an empty liveChatId means the stream is not
 		// live, which stays stream_offline regardless of who resolved it.

@@ -146,12 +146,18 @@ tables could make a credential visible to a listener that selects by channel wit
 | `youtube_channel` | `youtube_oauth_tokens` | Per-channel YouTube grants, keyed `(user_id, channel_id)` |
 | `twitch_link` | `twitch_oauth_tokens` | Linked Twitch credentials (ADR-0016), keyed `(user_id, twitch_login)` |
 | `mod_credential` | `mod_oauth_credentials` | Delegated-moderator credentials (ADR-0048), keyed `(user_id, platform)` |
+| `kick_link` | `kick_oauth_tokens` | Kick credentials the kick-listener reads and linked Kick accounts, keyed by row `id` |
 
 `mod_credential` is the only source that **spans platforms**, so its platform is read from the row
 rather than assumed. It is not optional: without it a moderator's credential simply expires, the
 grant keeps looking active in the UI while every action fails, and the 90-day dormancy suspension
 can never fire because the moderator stopped being able to act long before that. A refresh never
 rewrites `granted_scopes` — a periodic job must not be able to narrow what someone consented to.
+
+`kick_link` rows are written back only while the row still holds the refresh token that was used,
+because auth-service and moderation-service also refresh these rows on demand and Kick rotates
+refresh tokens. A rejected refresh token is cleared instead of pushing `expiry` forward:
+kick-listener picks the row with the latest `expiry`, so a pushed-forward dead row would win.
 
 ### Query Expiring Tokens
 

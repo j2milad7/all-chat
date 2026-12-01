@@ -153,6 +153,11 @@ func (c *StreamConsumer) forwardEngagementNow(ctx context.Context, raw *models.R
 
 func commandJob(raw *models.RawChatMessage) models.CommandJob {
 	msgID := raw.Tags["id"] // native (Twitch) id is a stable UUID for replay dedup
+	// InnerTube gives every replay a fresh UUID. Use its stable renderer ID
+	// scoped to the originating live to preserve command idempotency.
+	if raw.Platform == "youtube" && raw.Tags["youtube_message_id"] != "" {
+		msgID = raw.ChannelID + ":" + raw.StreamID + ":" + raw.Tags["youtube_message_id"]
+	}
 	if msgID == "" {
 		msgID = raw.MessageID
 	}
@@ -160,6 +165,7 @@ func commandJob(raw *models.RawChatMessage) models.CommandJob {
 		MessageID: msgID,
 		Platform:  raw.Platform,
 		ChannelID: raw.ChannelID,
+		StreamID:  raw.StreamID,
 		UserID:    raw.UserID,
 		Username:  raw.Username,
 		Text:      raw.Text,

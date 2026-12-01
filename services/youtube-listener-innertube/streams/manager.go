@@ -135,6 +135,8 @@ type Manager struct {
 	pinProbedAt map[string]time.Time
 	// companionProbedAt throttles looking for a vertical companion while polling.
 	companionProbedAt map[string]time.Time
+	// Last incremental scan for broadcasts started after the first live.
+	multiStreamRefreshAt map[string]time.Time
 
 	// jitter overrides the discovery start spread; nil = random 0-5s.
 	jitter func() time.Duration
@@ -142,12 +144,16 @@ type Manager struct {
 	// Demand-driven gating (Phase 5 gap closure)
 	demandMu         sync.RWMutex
 	demandedChannels map[string]bool // channelID -> has demand; nil = no filtering (backward compat)
+	// Preserve WebSocket demand separately from command-based, headless demand.
+	overlayDemandedChannels map[string]bool
+	commandDemandedChannels map[string]bool
 
 	// Discovery give-up tracking: channels whose discovery loop stopped after
 	// maxDiscoveryDuration of fruitless polling. Periodic sync skips these until a
 	// refresh (demand re-assertion) clears the marker. Guarded by gaveUpMu.
 	gaveUpMu        sync.Mutex
 	gaveUpDiscovery map[string]bool
+	gaveUpAt        map[string]time.Time // headless commands periodically retry after pause
 
 	// Per-channel debounce timers for demand-loss. Cancelled if demand is restored
 	// before the timer fires, preventing brief WebSocket disconnects from killing
@@ -201,7 +207,9 @@ func NewManager(
 		pins:                     make(map[string]string),
 		pinProbedAt:              make(map[string]time.Time),
 		companionProbedAt:        make(map[string]time.Time),
+		multiStreamRefreshAt:     make(map[string]time.Time),
 		gaveUpDiscovery:          make(map[string]bool),
+		gaveUpAt:                 make(map[string]time.Time),
 		demandStopTimers:         make(map[string]*time.Timer),
 		stopChan:                 make(chan struct{}),
 	}
@@ -252,7 +260,7 @@ func (m *Manager) OnOverlayConnected(overlayID string, sources []Source) {
 		if m.channelClaimed(source.ChannelID) {
 			continue
 		}
-		m.startAsyncDiscovery(source.ChannelID, overlayID, DiscoveryOpts{PinnedVideoID: source.PinnedVideoID})
+		m.startAsyncDiscovery(source.ChannelID, overlayID, DiscoveryOpts{StreamSelect: source.StreamSelect, StreamMatch: source.StreamMatch, PinnedVideoID: source.PinnedVideoID})
 	}
 }
 
@@ -358,7 +366,9 @@ func (m *Manager) startAsyncDiscovery(channelID, overlayID string, opts Discover
 	// Check Redis cache first
 	ctx := context.Background()
 	cachedVideoID, err := m.repository.GetChannelVideoMapping(ctx, channelID)
-	if err == nil && cachedVideoID != "" {
+	// A cached channel-to-video mapping holds only ONE video. For multi-stream
+	// strategies, discovering all live videos must always take precedence.
+	if !innertube.IsMultiStreamStrategy(streamSelect) && err == nil && cachedVideoID != "" {
 		m.logger.Info("Using cached video ID, starting poller immediately",
 			zap.String("channel_id", channelID),
 			zap.String("video_id", cachedVideoID),
@@ -702,6 +712,10 @@ func (m *Manager) giveUpDiscovery(state *DiscoveryState) {
 func (m *Manager) markDiscoveryGaveUp(channelID string) {
 	m.gaveUpMu.Lock()
 	m.gaveUpDiscovery[channelID] = true
+	if m.gaveUpAt == nil {
+		m.gaveUpAt = make(map[string]time.Time)
+	}
+	m.gaveUpAt[channelID] = time.Now()
 	m.gaveUpMu.Unlock()
 }
 
@@ -725,6 +739,7 @@ func (m *Manager) clearGaveUpForDemandChanges(prev, demanded map[string]bool) {
 		// Indexing a nil map yields false, so this is safe when either side is nil.
 		if prev[ch] != demanded[ch] {
 			delete(m.gaveUpDiscovery, ch)
+			delete(m.gaveUpAt, ch)
 			m.logger.Info("Demand change detected, clearing discovery give-up marker",
 				zap.String("channel_id", ch))
 		}
@@ -882,6 +897,9 @@ func (m *Manager) startStreamPoller(ctx context.Context, channelID, videoID, ove
 	// Set message callback to publish to Redis Streams
 	p.SetMessageCallback(func(messages []*innertube.RawChatMessage) {
 		for _, msg := range messages {
+			// Every simultaneous live on the same channel has its own video ID.
+			// Preserve it before publishing raw messages to the command pipeline.
+			msg.StreamID = videoID
 			if err := m.publisher.Publish(ctx, msg); err != nil {
 				m.logger.Error("Failed to publish message",
 					zap.String("message_id", msg.MessageID),
@@ -1398,6 +1416,94 @@ func (m *Manager) periodicSync(ctx context.Context) {
 	}
 }
 
+// rebalanceStreamDemand prevents leadership balancing from treating two live
+// videos on one All Streams source as one stream. Each poller owns a separate
+// per-video lease, so source count is only a lower bound on the lease demand.
+func (m *Manager) rebalanceStreamDemand(sourceCount int) int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if len(m.activeStreams) > sourceCount {
+		return len(m.activeStreams)
+	}
+	return sourceCount
+}
+
+// headlessCommandRetryPause throttles retries if YouTube was offline during
+// the previous discovery window. WebSocket-only overlays retain the upstream
+// explicit-Rediscover behaviour; only enabled headless commands retry.
+const headlessCommandRetryPause = 5 * time.Minute
+
+// mergeDemandChannels combines the latest connected-overlay snapshot with
+// enabled command channels. A nil overlay snapshot remains nil only until
+// the first demand update when no command is enabled (legacy behaviour).
+func mergeDemandChannels(overlays, commands map[string]bool) map[string]bool {
+	if overlays == nil && len(commands) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(overlays)+len(commands))
+	for channel := range overlays {
+		out[channel] = true
+	}
+	for channel := range commands {
+		out[channel] = true
+	}
+	return out
+}
+
+// refreshCommandDemand unions chatcmd:channels with connected overlay demand.
+// Command channels are validated against *active* registered YouTube sources,
+// so a stale Redis member or a disabled overlay cannot create a poller.
+func (m *Manager) refreshCommandDemand(ctx context.Context, sources []*sourcemanager.ActiveSource) {
+	if m.redisClient == nil {
+		return
+	}
+	members, err := m.redisClient.SMembers(ctx, "chatcmd:channels").Result()
+	if err != nil {
+		m.logger.Warn("Could not load chat-command demand; keeping previous demand",
+			zap.Error(err))
+		return
+	}
+	wanted := make(map[string]bool, len(members))
+	for _, member := range members {
+		wanted[strings.ToLower(member)] = true
+	}
+	commands := make(map[string]bool)
+	for _, source := range sources {
+		if source.IsActive && wanted["youtube:"+strings.ToLower(source.ChannelID)] {
+			commands[source.ChannelID] = true
+		}
+	}
+
+	m.demandMu.Lock()
+	prev := m.demandedChannels
+	m.commandDemandedChannels = commands
+	m.demandedChannels = mergeDemandChannels(m.overlayDemandedChannels, commands)
+	demanded := m.demandedChannels
+	m.demandMu.Unlock()
+
+	m.clearGaveUpForDemandChanges(prev, demanded)
+	m.cancelStopTimersForRestoredDemand(demanded)
+	m.retryParkedCommandDiscovery(commands)
+	m.reconcileDemand()
+}
+
+// retryParkedCommandDiscovery restarts headless monitoring after an offline
+// give-up, without causing indefinite rapid rediscovery or touching the
+// deliberate pause for ordinary viewer-controlled overlays.
+func (m *Manager) retryParkedCommandDiscovery(commands map[string]bool) {
+	m.gaveUpMu.Lock()
+	defer m.gaveUpMu.Unlock()
+	for channel := range commands {
+		if m.gaveUpDiscovery[channel] &&
+			time.Since(m.gaveUpAt[channel]) >= headlessCommandRetryPause {
+			delete(m.gaveUpDiscovery, channel)
+			delete(m.gaveUpAt, channel)
+			m.logger.Info("Retrying offline YouTube command channel without dock",
+				zap.String("channel_id", channel))
+		}
+	}
+}
+
 // syncSources queries source-manager for active YouTube sources and starts discovery
 func (m *Manager) syncSources(ctx context.Context) {
 	if m.smClient == nil {
@@ -1413,6 +1519,11 @@ func (m *Manager) syncSources(ctx context.Context) {
 		return
 	}
 
+	// An enabled chat command / message-count timer needs live chat messages
+	// even with no OBS Dock or overlay viewer connected. Source-manager's active
+	// registry still validates source ownership and overlay activation.
+	m.refreshCommandDemand(ctx, sources)
+
 	// Read before anything acts on a channel: a claimed channel must never reach
 	// the pin-change restart below, whose stopChannel would delete the stream-state
 	// the Data API listener now writes.
@@ -1422,7 +1533,7 @@ func (m *Manager) syncSources(ctx context.Context) {
 	// Rebalance leadership leases before acquiring new ones.
 	// Released video IDs will have their pollers stopped below.
 	if m.leader != nil {
-		if released, err := m.leader.Rebalance(ctx, len(sources)); err != nil {
+		if released, err := m.leader.Rebalance(ctx, m.rebalanceStreamDemand(len(sources))); err != nil {
 			m.logger.Warn("Leadership rebalance failed", zap.Error(err))
 		} else if len(released) > 0 {
 			m.logger.Info("Rebalanced: released excess streams",
@@ -1551,6 +1662,11 @@ func (m *Manager) syncSources(ctx context.Context) {
 		}
 
 		if isPolling {
+			// A second live can start while the first poller stays healthy.
+			// Only rescan multi-stream sources without an explicit video pin.
+			if innertube.IsMultiStreamStrategy(info.StreamSelect) && info.PinnedVideoID == "" {
+				m.refreshAdditionalStreams(ctx, channelID, info.OverlayIDs[0], info.StreamSelect, info.StreamMatch)
+			}
 			if info.PinnedVideoID != "" && !pinPolled {
 				m.probePin(ctx, channelID, info.OverlayIDs[0], opts)
 			} else if info.PinnedVideoID == "" && len(polled) == 1 && wantsCompanion(opts) {
@@ -1663,6 +1779,54 @@ func (m *Manager) releaseClaimedChannels(claimed map[string]struct{}) {
 			zap.String("channel_id", channelID))
 		m.stopChannel(channelID, false)
 	}
+}
+
+// refreshAdditionalStreams finds later-starting YouTube live broadcasts without
+// interrupting a poller that is already serving chat. Throttle to at most one
+// browse per channel per minute; reuse per-video leadership before polling.
+func (m *Manager) refreshAdditionalStreams(ctx context.Context, channelID, overlayID, strategy, matchTerm string) {
+	m.mu.Lock()
+	if m.multiStreamRefreshAt == nil {
+		m.multiStreamRefreshAt = make(map[string]time.Time)
+	}
+	if time.Since(m.multiStreamRefreshAt[channelID]) < time.Minute {
+		m.mu.Unlock()
+		return
+	}
+	m.multiStreamRefreshAt[channelID] = time.Now()
+	m.mu.Unlock()
+
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		if m.discovery == nil {
+			return
+		}
+		filter := ""
+		if strategy == innertube.StrategyTitleMatchAll {
+			filter = matchTerm
+		}
+		scanCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		videoIDs, err := m.discovery.DiscoverAllLiveStreams(scanCtx, channelID, filter)
+		cancel()
+		if err != nil {
+			m.logger.Warn("Failed to refresh simultaneous YouTube streams",
+				zap.String("channel_id", channelID), zap.Error(err))
+			return
+		}
+		for _, videoID := range videoIDs {
+			m.mu.RLock()
+			_, running := m.pollers[videoID]
+			m.mu.RUnlock()
+			if running || m.channelClaimed(channelID) || ctx.Err() != nil {
+				continue
+			}
+			if err := m.startPoller(ctx, channelID, videoID, overlayID); err != nil && !errors.Is(err, errLeadershipHeld) {
+				m.logger.Warn("Could not start additional YouTube stream poller",
+					zap.String("channel_id", channelID), zap.String("video_id", videoID), zap.Error(err))
+			}
+		}
+	}()
 }
 
 // pinProbeInterval bounds how often a pinned channel that fell back to another
@@ -1794,7 +1958,9 @@ const demandStopDebounce = 5 * time.Minute
 func (m *Manager) UpdateDemandedChannels(demanded map[string]bool) {
 	m.demandMu.Lock()
 	prev := m.demandedChannels
-	m.demandedChannels = demanded
+	m.overlayDemandedChannels = demanded
+	m.demandedChannels = mergeDemandChannels(demanded, m.commandDemandedChannels)
+	demanded = m.demandedChannels
 	m.demandMu.Unlock()
 
 	m.logger.Info("Demanded channels updated",

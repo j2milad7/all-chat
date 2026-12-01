@@ -207,7 +207,7 @@ const (
 // by default, else their own account — and falls back per platform on its own, so
 // engagement-service only names the target user and platform. The response shape is
 // announce's, so the outcome handling is the same code.
-func (a *Announcer) BotSend(ctx context.Context, userID, message, platform string, purpose SendPurpose) error {
+func (a *Announcer) BotSend(ctx context.Context, userID, message, platform string, purpose SendPurpose, videoID string) error {
 	if a == nil || !a.enabled {
 		return ErrDisabled
 	}
@@ -215,7 +215,7 @@ func (a *Announcer) BotSend(ctx context.Context, userID, message, platform strin
 		purpose = PurposeCommand
 	}
 	resp, err := a.callAuth(ctx, "/internal/chat/bot-send", botSendRequest{
-		UserID: userID, Message: message, Platforms: []string{platform}, Purpose: string(purpose),
+		UserID: userID, Message: message, Platforms: []string{platform}, Purpose: string(purpose), VideoID: videoID,
 	})
 	if err != nil {
 		return err
@@ -248,6 +248,7 @@ type botSendRequest struct {
 	Message   string   `json:"message"`
 	Platforms []string `json:"platforms"`
 	Purpose   string   `json:"purpose"`
+	VideoID   string   `json:"video_id,omitempty"`
 }
 
 // Clip clips the streamer's live Twitch stream and returns the clip URL (ADR-0079).

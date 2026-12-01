@@ -55,6 +55,72 @@ func (m *MockDiscovery) DiscoverLiveStream(ctx context.Context, channelID string
 	return args.String(0), args.Error(1)
 }
 
+func TestMultiStream_HeadlessCommandsDemandYouTubeWithoutDock(t *testing.T) {
+	mr := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer client.Close()
+	manager := &Manager{
+		redisClient: client, logger: zap.NewNop(),
+		discovering: make(map[string]*DiscoveryState),
+		activeStreams: make(map[string]*Stream),
+		demandStopTimers: make(map[string]*time.Timer),
+		gaveUpDiscovery: make(map[string]bool),
+		gaveUpAt: make(map[string]time.Time),
+	}
+	ctx := context.Background()
+	sources := []*sourcemanager.ActiveSource{
+		{ID: "source-a", ChannelID: "UC-A", Platform: "youtube", IsActive: true},
+		{ID: "source-b", ChannelID: "UC-B", Platform: "youtube", IsActive: true},
+		{ID: "source-inactive", ChannelID: "UC-C", Platform: "youtube", IsActive: false},
+	}
+	_, err := mr.SAdd("chatcmd:channels", "youtube:UC-A", "youtube:UC-C")
+	require.NoError(t, err)
+	manager.refreshCommandDemand(ctx, sources)
+	assert.True(t, manager.demandedChannels["UC-A"], "command keeps source demanded without WebSocket")
+	assert.NotContains(t, manager.demandedChannels, "UC-B")
+	assert.NotContains(t, manager.demandedChannels, "UC-C", "inactive sources cannot be demanded")
+
+	// An enabled command may be deleted while the dock remains closed.
+	_, err = mr.SRem("chatcmd:channels", "youtube:UC-A")
+	require.NoError(t, err)
+	manager.refreshCommandDemand(ctx, sources)
+	assert.NotContains(t, manager.demandedChannels, "UC-A")
+
+	// A real dock connection must continue to demand its channel independently.
+	manager.UpdateDemandedChannels(map[string]bool{"UC-B": true})
+	manager.refreshCommandDemand(ctx, sources)
+	assert.True(t, manager.demandedChannels["UC-B"])
+}
+
+func TestMultiStream_HeadlessCommandRetriesAfterOfflineDiscoveryPause(t *testing.T) {
+	mr := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer client.Close()
+	manager := &Manager{
+		redisClient: client, logger: zap.NewNop(),
+		discovering: make(map[string]*DiscoveryState),
+		activeStreams: make(map[string]*Stream),
+		demandStopTimers: make(map[string]*time.Timer),
+		gaveUpDiscovery: make(map[string]bool),
+		gaveUpAt: make(map[string]time.Time),
+	}
+	_, err := mr.SAdd("chatcmd:channels", "youtube:UC-A")
+	require.NoError(t, err)
+	sources := []*sourcemanager.ActiveSource{
+		{ID: "source-a", ChannelID: "UC-A", Platform: "youtube", IsActive: true},
+	}
+	manager.refreshCommandDemand(context.Background(), sources)
+	manager.markDiscoveryGaveUp("UC-A")
+	manager.refreshCommandDemand(context.Background(), sources)
+	assert.True(t, manager.hasDiscoveryGivenUp("UC-A"), "retry must be delayed")
+
+	manager.gaveUpMu.Lock()
+	manager.gaveUpAt["UC-A"] = time.Now().Add(-headlessCommandRetryPause - time.Second)
+	manager.gaveUpMu.Unlock()
+	manager.refreshCommandDemand(context.Background(), sources)
+	assert.False(t, manager.hasDiscoveryGivenUp("UC-A"), "command demand restarts after cooldown")
+}
+
 // TestManager_OnOverlayConnected_CachedVideoID tests cached video ID path
 func TestManager_OnOverlayConnected_CachedVideoID(t *testing.T) {
 	if testing.Short() {
@@ -510,9 +576,10 @@ func TestManager_DiscoveryLoop_ExitsWhenReservationLost(t *testing.T) {
 // returns an empty token: the started poller then idles in its own backoff
 // instead of calling YouTube.
 type fakeStreamDiscovery struct {
-	mu        sync.Mutex
-	calls     []string
-	liveVideo string
+	mu         sync.Mutex
+	calls      []string
+	liveVideo  string
+	liveVideos []string
 	// companionVideo is returned after liveVideo unless the companion mode is "off".
 	companionVideo string
 	notLive        map[string]bool
@@ -557,6 +624,11 @@ func (f *fakeStreamDiscovery) DiscoverLiveStreams(_ context.Context, _, _, _, co
 
 func (f *fakeStreamDiscovery) DiscoverAllLiveStreams(_ context.Context, _, _ string) ([]string, error) {
 	f.record("browse-all")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.liveVideos) > 0 {
+		return append([]string(nil), f.liveVideos...), nil
+	}
 	return nil, errors.New("channel offline")
 }
 
@@ -681,6 +753,47 @@ func discoveryStateFor(m *Manager, channelID string) *DiscoveryState {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.discovering[channelID]
+}
+
+func TestMultiStream_RebalanceKeepsEveryLiveVideo(t *testing.T) {
+	m, _ := newPinTestManager(t, nil)
+	require.Equal(t, 1, m.rebalanceStreamDemand(1))
+	injectRunningPoller(m, "UCmulti", "first-video")
+	injectRunningPoller(m, "UCmulti", "second-video")
+	// Even one configured channel source now needs TWO independent leases.
+	require.Equal(t, 2, m.rebalanceStreamDemand(1))
+	// Multiple configured channels still define a lower bound on demand.
+	require.Equal(t, 3, m.rebalanceStreamDemand(3))
+}
+
+func TestMultiStream_CachedVideoDoesNotHideSecondLive(t *testing.T) {
+	m, fake := newPinTestManager(t, nil)
+	fake.liveVideos = []string{"video-a", "video-b"}
+	constChannel := "UCmulti"
+	require.NoError(t, m.repository.SetChannelVideoMapping(context.Background(), constChannel, "old-cached-video"))
+	m.startAsyncDiscovery(constChannel, "overlay-1", DiscoveryOpts{StreamSelect: innertube.StrategyAll})
+	require.Eventually(t, func() bool {
+		return slices.Equal(polledVideos(m, constChannel), []string{"video-a", "video-b"})
+	}, 3*time.Second, 20*time.Millisecond)
+	assert.Contains(t, fake.Calls(), "browse-all")
+	assert.NotContains(t, fake.Calls(), "continuation:old-cached-video")
+}
+
+func TestMultiStream_SecondLiveAddedWhileFirstIsPolling(t *testing.T) {
+	sm, smClient := newFakeSourceManager(t)
+	m, fake := newPinTestManager(t, smClient)
+	fake.liveVideos = []string{"video-a", "video-b"}
+	constChannel := "UClater"
+	sm.set(&sourcemanager.ActiveSource{
+		ID: "source-1", OverlayID: "overlay-1", ChannelID: constChannel,
+		StreamSelect: innertube.StrategyAll, IsActive: true,
+	})
+	injectRunningPoller(m, constChannel, "video-a")
+	m.syncSources(context.Background())
+	require.Eventually(t, func() bool {
+		return slices.Equal(polledVideos(m, constChannel), []string{"video-a", "video-b"})
+	}, 3*time.Second, 20*time.Millisecond)
+	assert.Contains(t, fake.Calls(), "browse-all")
 }
 
 func TestDiscoveryLoop_PinTriedBeforeBrowse(t *testing.T) {

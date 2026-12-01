@@ -41,6 +41,7 @@ type TokenRepo interface {
 	GetExpiringViewerTokens(ctx context.Context, expiresWithin time.Duration, limit int) ([]*repository.ExpiringToken, error)
 	GetExpiringYouTubeTokens(ctx context.Context, expiresWithin time.Duration, limit int) ([]*repository.ExpiringToken, error)
 	GetExpiringTwitchLinkTokens(ctx context.Context, expiresWithin time.Duration, limit int) ([]*repository.ExpiringToken, error)
+	GetExpiringKickLinkTokens(ctx context.Context, expiresWithin time.Duration, limit int) ([]*repository.ExpiringToken, error)
 	// Delegated-moderator credentials (ADR-0048). Without this the credential expires and
 	// every delegated action fails while the grant still looks active.
 	GetExpiringModCredentials(ctx context.Context, expiresWithin time.Duration, limit int) ([]*repository.ExpiringToken, error)
@@ -49,6 +50,7 @@ type TokenRepo interface {
 	UpdateViewerTokens(ctx context.Context, sessionID string, token *oauth2Lib.Token) error
 	UpdateYouTubeTokens(ctx context.Context, userID, channelID string, token *oauth2Lib.Token) error
 	UpdateTwitchLinkTokens(ctx context.Context, userID, twitchLogin string, token *oauth2Lib.Token) error
+	UpdateKickLinkTokens(ctx context.Context, rowID, storedRefreshToken string, token *oauth2Lib.Token) error
 	UpdateModCredentialTokens(ctx context.Context, userID, platform string, token *oauth2Lib.Token) error
 
 	GetUserOverlays(ctx context.Context, userID string) ([]string, error)
@@ -57,6 +59,7 @@ type TokenRepo interface {
 	MarkViewerTokenPermanentlyFailed(ctx context.Context, sessionID string, suppressDuration time.Duration) error
 	MarkYouTubeTokenPermanentlyFailed(ctx context.Context, userID, channelID string, suppressDuration time.Duration) error
 	MarkTwitchLinkTokenPermanentlyFailed(ctx context.Context, userID, twitchLogin string, suppressDuration time.Duration) error
+	MarkKickLinkTokenPermanentlyFailed(ctx context.Context, rowID, storedRefreshToken string) error
 	MarkModCredentialPermanentlyFailed(ctx context.Context, userID, platform string, suppressDuration time.Duration) error
 }
 
@@ -221,6 +224,12 @@ func (m *Manager) ProcessBatch(ctx context.Context) error {
 		return fmt.Errorf("failed to get expiring linked Twitch tokens: %w", err)
 	}
 
+	// kick_oauth_tokens: the Kick listener's and linked accounts' credentials.
+	kickLinkTokens, err := m.repo.GetExpiringKickLinkTokens(ctx, m.expiryBuffer, m.batchSize)
+	if err != nil {
+		return fmt.Errorf("failed to get expiring Kick tokens: %w", err)
+	}
+
 	modCredentials, err := m.repo.GetExpiringModCredentials(ctx, m.expiryBuffer, m.batchSize)
 	if err != nil {
 		return fmt.Errorf("failed to get expiring moderator credentials: %w", err)
@@ -230,6 +239,7 @@ func (m *Manager) ProcessBatch(ctx context.Context) error {
 	allTokens := append(userTokens, viewerTokens...)
 	allTokens = append(allTokens, youtubeTokens...)
 	allTokens = append(allTokens, twitchLinkTokens...)
+	allTokens = append(allTokens, kickLinkTokens...)
 	allTokens = append(allTokens, modCredentials...)
 
 	m.logger.Info("Found expiring tokens",
@@ -237,6 +247,7 @@ func (m *Manager) ProcessBatch(ctx context.Context) error {
 		zap.Int("viewer_tokens", len(viewerTokens)),
 		zap.Int("youtube_tokens", len(youtubeTokens)),
 		zap.Int("twitch_link_tokens", len(twitchLinkTokens)),
+		zap.Int("kick_link_tokens", len(kickLinkTokens)),
 		zap.Int("mod_credentials", len(modCredentials)),
 		zap.Int("total", len(allTokens)),
 	)
@@ -357,6 +368,13 @@ func (m *Manager) refreshPlatform(ctx context.Context, platform oauth.Platform, 
 			updateErr = m.repo.UpdateYouTubeTokens(ctx, token.ID, token.ChannelID, newToken)
 		case "twitch_link":
 			updateErr = m.repo.UpdateTwitchLinkTokens(ctx, token.ID, token.ChannelID, newToken)
+		case "kick_link":
+			// Kick may omit the refresh token on refresh; keep the current one then.
+			stored := *newToken
+			if stored.RefreshToken == "" {
+				stored.RefreshToken = token.RefreshToken
+			}
+			updateErr = m.repo.UpdateKickLinkTokens(ctx, token.ID, token.StoredRefreshToken, &stored)
 		case "mod_credential":
 			// ChannelID carries the platform here: the row is keyed (user_id, platform).
 			updateErr = m.repo.UpdateModCredentialTokens(ctx, token.ID, token.ChannelID, newToken)
@@ -509,6 +527,8 @@ func (m *Manager) markTokenPermanentlyFailed(ctx context.Context, token *reposit
 		markErr = m.repo.MarkYouTubeTokenPermanentlyFailed(ctx, token.ID, token.ChannelID, permanentFailSuppress)
 	case "twitch_link":
 		markErr = m.repo.MarkTwitchLinkTokenPermanentlyFailed(ctx, token.ID, token.ChannelID, permanentFailSuppress)
+	case "kick_link":
+		markErr = m.repo.MarkKickLinkTokenPermanentlyFailed(ctx, token.ID, token.StoredRefreshToken)
 	case "mod_credential":
 		markErr = m.repo.MarkModCredentialPermanentlyFailed(ctx, token.ID, token.ChannelID, permanentFailSuppress)
 	default:
