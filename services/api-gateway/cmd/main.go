@@ -802,6 +802,8 @@ func main() {
 		protectedAPI.GET("/overlays", proxyHandler.ForwardRequest)
 		protectedAPI.POST("/overlays", proxyHandler.ForwardRequest)
 		protectedAPI.GET("/overlays/:id", proxyHandler.ForwardRequest)
+		// J2Stream fork: owner-only chat history (migration 900), served from the gateway's own pool.
+		protectedAPI.GET("/overlays/:id/history", handlers.NewChatHistoryHandler(db).Handle)
 		protectedAPI.PUT("/overlays/:id", proxyHandler.ForwardRequest)
 		protectedAPI.DELETE("/overlays/:id", proxyHandler.ForwardRequest)
 		protectedAPI.POST("/overlays/:id/clone", proxyHandler.ForwardRequest)

@@ -424,6 +424,26 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     groupLabel: 'Plateformes : {platforms}',
   },
 
+  // J2Stream fork: the monitor view's chat history panel.
+  history: {
+    button: 'Historique',
+    buttonTitle: 'Rechercher dans le chat des 30 derniers jours',
+    heading: 'Historique du chat',
+    searchLabel: 'Recherche',
+    searchPlaceholder: 'Mots ou pseudo',
+    from: 'Du',
+    to: 'Au',
+    apply: 'Rechercher',
+    clear: 'Effacer',
+    close: 'Retour au chat en direct',
+    retentionNote:
+      'Chaque message de cet overlay est conservé 30 jours. Les plus récents en premier.',
+    loading: 'Chargement…',
+    empty: 'Aucun message trouvé.',
+    error: "Impossible de charger l'historique. Réessayez.",
+    loadOlder: 'Charger les messages plus anciens',
+    end: "Début de l'historique conservé.",
+  },
   monitor: {
     details: 'Détails',
     engagement: 'Engagement',

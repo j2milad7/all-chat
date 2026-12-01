@@ -420,6 +420,25 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     groupLabel: 'Plattformen: {platforms}',
   },
 
+  // J2Stream fork: the monitor view's chat history panel.
+  history: {
+    button: 'Verlauf',
+    buttonTitle: 'Chat der letzten 30 Tage durchsuchen',
+    heading: 'Chatverlauf',
+    searchLabel: 'Suche',
+    searchPlaceholder: 'Wörter oder Name im Chat',
+    from: 'Von',
+    to: 'Bis',
+    apply: 'Suchen',
+    clear: 'Zurücksetzen',
+    close: 'Zurück zum Live-Chat',
+    retentionNote: 'Jede Chatnachricht dieses Overlays wird 30 Tage aufbewahrt. Neueste zuerst.',
+    loading: 'Wird geladen…',
+    empty: 'Keine Nachrichten gefunden.',
+    error: 'Der Verlauf konnte nicht geladen werden. Bitte erneut versuchen.',
+    loadOlder: 'Ältere Nachrichten laden',
+    end: 'Anfang des gespeicherten Verlaufs.',
+  },
   monitor: {
     details: 'Details',
     engagement: 'Engagement',

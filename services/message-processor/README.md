@@ -769,3 +769,13 @@ kubectl logs -n allchat deployment/message-processor | grep "7TV EventAPI"
 ## License
 
 Copyright © 2025 All-Chat. All rights reserved.
+
+## Chat history (J2Stream fork)
+
+`history/` stores every published chat line per overlay in `j2_chat_history`
+(migration `900_j2_chat_history.sql`), off the hot path through a bounded queue,
+and marks moderator deletions instead of removing rows. An hourly sweep deletes
+rows older than `CHAT_HISTORY_RETENTION_DAYS` (default 30). Set
+`CHAT_HISTORY_ENABLED=false` to turn it off. api-gateway serves it to the
+overlay owner at `GET /api/v1/overlays/:id/history` (`q`, `from`, `to`,
+`before_at`/`before_id`, `limit`); the monitor view's History button reads it.
