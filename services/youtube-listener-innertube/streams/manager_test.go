@@ -510,9 +510,10 @@ func TestManager_DiscoveryLoop_ExitsWhenReservationLost(t *testing.T) {
 // returns an empty token: the started poller then idles in its own backoff
 // instead of calling YouTube.
 type fakeStreamDiscovery struct {
-	mu        sync.Mutex
-	calls     []string
-	liveVideo string
+	mu         sync.Mutex
+	calls      []string
+	liveVideo  string
+	liveVideos []string
 	// companionVideo is returned after liveVideo unless the companion mode is "off".
 	companionVideo string
 	notLive        map[string]bool
@@ -557,6 +558,11 @@ func (f *fakeStreamDiscovery) DiscoverLiveStreams(_ context.Context, _, _, _, co
 
 func (f *fakeStreamDiscovery) DiscoverAllLiveStreams(_ context.Context, _, _ string) ([]string, error) {
 	f.record("browse-all")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.liveVideos) > 0 {
+		return append([]string(nil), f.liveVideos...), nil
+	}
 	return nil, errors.New("channel offline")
 }
 
@@ -681,6 +687,47 @@ func discoveryStateFor(m *Manager, channelID string) *DiscoveryState {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.discovering[channelID]
+}
+
+func TestMultiStream_RebalanceKeepsEveryLiveVideo(t *testing.T) {
+	m, _ := newPinTestManager(t, nil)
+	require.Equal(t, 1, m.rebalanceStreamDemand(1))
+	injectRunningPoller(m, "UCmulti", "first-video")
+	injectRunningPoller(m, "UCmulti", "second-video")
+	// Even one configured channel source now needs TWO independent leases.
+	require.Equal(t, 2, m.rebalanceStreamDemand(1))
+	// Multiple configured channels still define a lower bound on demand.
+	require.Equal(t, 3, m.rebalanceStreamDemand(3))
+}
+
+func TestMultiStream_CachedVideoDoesNotHideSecondLive(t *testing.T) {
+	m, fake := newPinTestManager(t, nil)
+	fake.liveVideos = []string{"video-a", "video-b"}
+	constChannel := "UCmulti"
+	require.NoError(t, m.repository.SetChannelVideoMapping(context.Background(), constChannel, "old-cached-video"))
+	m.startAsyncDiscovery(constChannel, "overlay-1", DiscoveryOpts{StreamSelect: innertube.StrategyAll})
+	require.Eventually(t, func() bool {
+		return slices.Equal(polledVideos(m, constChannel), []string{"video-a", "video-b"})
+	}, 3*time.Second, 20*time.Millisecond)
+	assert.Contains(t, fake.Calls(), "browse-all")
+	assert.NotContains(t, fake.Calls(), "continuation:old-cached-video")
+}
+
+func TestMultiStream_SecondLiveAddedWhileFirstIsPolling(t *testing.T) {
+	sm, smClient := newFakeSourceManager(t)
+	m, fake := newPinTestManager(t, smClient)
+	fake.liveVideos = []string{"video-a", "video-b"}
+	constChannel := "UClater"
+	sm.set(&sourcemanager.ActiveSource{
+		ID: "source-1", OverlayID: "overlay-1", ChannelID: constChannel,
+		StreamSelect: innertube.StrategyAll, IsActive: true,
+	})
+	injectRunningPoller(m, constChannel, "video-a")
+	m.syncSources(context.Background())
+	require.Eventually(t, func() bool {
+		return slices.Equal(polledVideos(m, constChannel), []string{"video-a", "video-b"})
+	}, 3*time.Second, 20*time.Millisecond)
+	assert.Contains(t, fake.Calls(), "browse-all")
 }
 
 func TestDiscoveryLoop_PinTriedBeforeBrowse(t *testing.T) {

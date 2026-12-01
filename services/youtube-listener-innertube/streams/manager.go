@@ -135,6 +135,8 @@ type Manager struct {
 	pinProbedAt map[string]time.Time
 	// companionProbedAt throttles looking for a vertical companion while polling.
 	companionProbedAt map[string]time.Time
+	// Last incremental scan for broadcasts started after the first live.
+	multiStreamRefreshAt map[string]time.Time
 
 	// jitter overrides the discovery start spread; nil = random 0-5s.
 	jitter func() time.Duration
@@ -201,6 +203,7 @@ func NewManager(
 		pins:                     make(map[string]string),
 		pinProbedAt:              make(map[string]time.Time),
 		companionProbedAt:        make(map[string]time.Time),
+		multiStreamRefreshAt:     make(map[string]time.Time),
 		gaveUpDiscovery:          make(map[string]bool),
 		demandStopTimers:         make(map[string]*time.Timer),
 		stopChan:                 make(chan struct{}),
@@ -252,7 +255,7 @@ func (m *Manager) OnOverlayConnected(overlayID string, sources []Source) {
 		if m.channelClaimed(source.ChannelID) {
 			continue
 		}
-		m.startAsyncDiscovery(source.ChannelID, overlayID, DiscoveryOpts{PinnedVideoID: source.PinnedVideoID})
+		m.startAsyncDiscovery(source.ChannelID, overlayID, DiscoveryOpts{StreamSelect: source.StreamSelect, StreamMatch: source.StreamMatch, PinnedVideoID: source.PinnedVideoID})
 	}
 }
 
@@ -358,7 +361,9 @@ func (m *Manager) startAsyncDiscovery(channelID, overlayID string, opts Discover
 	// Check Redis cache first
 	ctx := context.Background()
 	cachedVideoID, err := m.repository.GetChannelVideoMapping(ctx, channelID)
-	if err == nil && cachedVideoID != "" {
+	// A cached channel-to-video mapping holds only ONE video. For multi-stream
+	// strategies, discovering all live videos must always take precedence.
+	if !innertube.IsMultiStreamStrategy(streamSelect) && err == nil && cachedVideoID != "" {
 		m.logger.Info("Using cached video ID, starting poller immediately",
 			zap.String("channel_id", channelID),
 			zap.String("video_id", cachedVideoID),
@@ -1398,6 +1403,18 @@ func (m *Manager) periodicSync(ctx context.Context) {
 	}
 }
 
+// rebalanceStreamDemand prevents leadership balancing from treating two live
+// videos on one All Streams source as one stream. Each poller owns a separate
+// per-video lease, so source count is only a lower bound on the lease demand.
+func (m *Manager) rebalanceStreamDemand(sourceCount int) int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if len(m.activeStreams) > sourceCount {
+		return len(m.activeStreams)
+	}
+	return sourceCount
+}
+
 // syncSources queries source-manager for active YouTube sources and starts discovery
 func (m *Manager) syncSources(ctx context.Context) {
 	if m.smClient == nil {
@@ -1422,7 +1439,7 @@ func (m *Manager) syncSources(ctx context.Context) {
 	// Rebalance leadership leases before acquiring new ones.
 	// Released video IDs will have their pollers stopped below.
 	if m.leader != nil {
-		if released, err := m.leader.Rebalance(ctx, len(sources)); err != nil {
+		if released, err := m.leader.Rebalance(ctx, m.rebalanceStreamDemand(len(sources))); err != nil {
 			m.logger.Warn("Leadership rebalance failed", zap.Error(err))
 		} else if len(released) > 0 {
 			m.logger.Info("Rebalanced: released excess streams",
@@ -1551,6 +1568,11 @@ func (m *Manager) syncSources(ctx context.Context) {
 		}
 
 		if isPolling {
+			// A second live can start while the first poller stays healthy.
+			// Only rescan multi-stream sources without an explicit video pin.
+			if innertube.IsMultiStreamStrategy(info.StreamSelect) && info.PinnedVideoID == "" {
+				m.refreshAdditionalStreams(ctx, channelID, info.OverlayIDs[0], info.StreamSelect, info.StreamMatch)
+			}
 			if info.PinnedVideoID != "" && !pinPolled {
 				m.probePin(ctx, channelID, info.OverlayIDs[0], opts)
 			} else if info.PinnedVideoID == "" && len(polled) == 1 && wantsCompanion(opts) {
@@ -1663,6 +1685,54 @@ func (m *Manager) releaseClaimedChannels(claimed map[string]struct{}) {
 			zap.String("channel_id", channelID))
 		m.stopChannel(channelID, false)
 	}
+}
+
+// refreshAdditionalStreams finds later-starting YouTube live broadcasts without
+// interrupting a poller that is already serving chat. Throttle to at most one
+// browse per channel per minute; reuse per-video leadership before polling.
+func (m *Manager) refreshAdditionalStreams(ctx context.Context, channelID, overlayID, strategy, matchTerm string) {
+	m.mu.Lock()
+	if m.multiStreamRefreshAt == nil {
+		m.multiStreamRefreshAt = make(map[string]time.Time)
+	}
+	if time.Since(m.multiStreamRefreshAt[channelID]) < time.Minute {
+		m.mu.Unlock()
+		return
+	}
+	m.multiStreamRefreshAt[channelID] = time.Now()
+	m.mu.Unlock()
+
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		if m.discovery == nil {
+			return
+		}
+		filter := ""
+		if strategy == innertube.StrategyTitleMatchAll {
+			filter = matchTerm
+		}
+		scanCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		videoIDs, err := m.discovery.DiscoverAllLiveStreams(scanCtx, channelID, filter)
+		cancel()
+		if err != nil {
+			m.logger.Warn("Failed to refresh simultaneous YouTube streams",
+				zap.String("channel_id", channelID), zap.Error(err))
+			return
+		}
+		for _, videoID := range videoIDs {
+			m.mu.RLock()
+			_, running := m.pollers[videoID]
+			m.mu.RUnlock()
+			if running || m.channelClaimed(channelID) || ctx.Err() != nil {
+				continue
+			}
+			if err := m.startPoller(ctx, channelID, videoID, overlayID); err != nil && !errors.Is(err, errLeadershipHeld) {
+				m.logger.Warn("Could not start additional YouTube stream poller",
+					zap.String("channel_id", channelID), zap.String("video_id", videoID), zap.Error(err))
+			}
+		}
+	}()
 }
 
 // pinProbeInterval bounds how often a pinned channel that fell back to another
