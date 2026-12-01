@@ -323,9 +323,20 @@ func main() {
 					Action    string `json:"action"`
 					OverlayID string `json:"overlay_id"`
 					ChannelID string `json:"channel_id"`
+					VideoID   string `json:"video_id"`
 				}
 				if err := json.Unmarshal([]byte(msg.Payload), &cmd); err != nil {
 					logger.Warn("Failed to parse youtube:control command", zap.Error(err))
+					continue
+				}
+				// J2Stream: the dashboard announces the video of a live it started.
+				if cmd.Action == "attach" && cmd.ChannelID != "" {
+					if err := streamManager.AttachVideo(ctx, cmd.ChannelID, cmd.VideoID); err != nil {
+						logger.Warn("Failed to attach announced YouTube video",
+							zap.String("channel_id", cmd.ChannelID),
+							zap.String("video_id", cmd.VideoID),
+							zap.Error(err))
+					}
 					continue
 				}
 				if cmd.Action != "rediscover" || cmd.ChannelID == "" {
