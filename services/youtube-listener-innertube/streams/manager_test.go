@@ -1252,3 +1252,51 @@ func TestSyncSources_CompanionProbe(t *testing.T) {
 		assert.Equal(t, []string{"landscape01"}, polledVideos(m, channelID))
 	})
 }
+
+func TestAttachVideo_PollsAnnouncedVideoForDiscoveringOverlay(t *testing.T) {
+	m, fake := newPinTestManager(t, nil)
+	reserveDiscovery(t, m, "UCattach", "")
+
+	require.NoError(t, m.AttachVideo(context.Background(), "UCattach", "attachVid01"))
+
+	assert.Equal(t, []string{"continuation:attachVid01"}, fake.Calls(),
+		"an announced video is polled without browsing the channel")
+	assert.Equal(t, []string{"attachVid01"}, polledVideos(m, "UCattach"))
+	assert.Nil(t, discoveryStateFor(m, "UCattach"), "the discovery reservation is released")
+	cached, err := m.repository.GetChannelVideoMapping(context.Background(), "UCattach")
+	require.NoError(t, err)
+	assert.Equal(t, "attachVid01", cached)
+}
+
+func TestAttachVideo_IgnoresChannelNobodyWatches(t *testing.T) {
+	m, fake := newPinTestManager(t, nil)
+
+	require.NoError(t, m.AttachVideo(context.Background(), "UCnobody", "attachVid01"))
+
+	assert.Empty(t, fake.Calls())
+	assert.Empty(t, polledVideos(m, "UCnobody"))
+}
+
+func TestAttachVideo_AlreadyPolledAndInvalidIDs(t *testing.T) {
+	m, fake := newPinTestManager(t, nil)
+	reserveDiscovery(t, m, "UCattach", "")
+	injectRunningPoller(m, "UCattach", "attachVid01")
+
+	require.NoError(t, m.AttachVideo(context.Background(), "UCattach", "attachVid01"))
+	assert.Error(t, m.AttachVideo(context.Background(), "UCattach", "bad id"))
+	assert.Error(t, m.AttachVideo(context.Background(), "UCattach", ""))
+
+	assert.Empty(t, fake.Calls())
+	assert.NotNil(t, discoveryStateFor(m, "UCattach"), "nothing changed, so discovery keeps looking")
+}
+
+func TestAttachVideo_NotLiveKeepsDiscovery(t *testing.T) {
+	m, fake := newPinTestManager(t, nil)
+	reserveDiscovery(t, m, "UCattach", "")
+	fake.setNotLive("attachVid01", true)
+
+	assert.Error(t, m.AttachVideo(context.Background(), "UCattach", "attachVid01"))
+
+	assert.Empty(t, polledVideos(m, "UCattach"))
+	assert.NotNil(t, discoveryStateFor(m, "UCattach"))
+}

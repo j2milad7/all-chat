@@ -1224,6 +1224,88 @@ func (m *Manager) ForceRediscoverChannel(_ context.Context, channelID, overlayID
 	go m.syncSources(context.Background())
 }
 
+// AttachVideo polls a live video that is already known to be on air on a
+// channel (J2Stream: its dashboard created the broadcast, so it has the video
+// ID), without waiting for the channel browse to list it. The browse can take
+// minutes to show a new live and never shows an unlisted one.
+//
+// It attaches to the overlay whose discovery loop is looking for the channel,
+// or else to any overlay already connected to it; with neither, nothing wants
+// this channel's chat and the call is a no-op. Once the poller runs, the
+// discovery loop notices it lost its reservation and stops. A video that is
+// already polled is left alone.
+func (m *Manager) AttachVideo(ctx context.Context, channelID, videoID string) error {
+	if !validVideoID(videoID) {
+		return fmt.Errorf("invalid video id %q", videoID)
+	}
+
+	m.mu.RLock()
+	_, polled := m.pollers[videoID]
+	state := m.discovering[channelID]
+	overlayID := ""
+	if state != nil {
+		overlayID = state.OverlayID
+	} else {
+		for id := range m.channelConnectedOverlays[channelID] {
+			overlayID = id
+			break
+		}
+	}
+	m.mu.RUnlock()
+
+	if polled {
+		return nil
+	}
+	if overlayID == "" {
+		m.logger.Info("Ignoring attach for a channel no overlay is connected to",
+			zap.String("channel_id", channelID),
+			zap.String("video_id", videoID),
+		)
+		return nil
+	}
+	if m.channelClaimed(channelID) {
+		// The Data API listener owns this channel (ADR-0065).
+		return nil
+	}
+
+	if err := m.repository.SetChannelVideoMapping(ctx, channelID, videoID); err != nil {
+		m.logger.Warn("Failed to cache attached video ID",
+			zap.String("channel_id", channelID),
+			zap.String("video_id", videoID),
+			zap.Error(err),
+		)
+	}
+	// The poller outlives this call, so it must not inherit a request context.
+	if err := m.startPoller(context.Background(), channelID, videoID, overlayID); err != nil {
+		if errors.Is(err, errLeadershipHeld) {
+			return nil
+		}
+		return err
+	}
+	m.logger.Info("Attached live video announced by J2Stream",
+		zap.String("channel_id", channelID),
+		zap.String("video_id", videoID),
+		zap.String("overlay_id", overlayID),
+	)
+	if state != nil {
+		m.cleanupDiscoveryState(state)
+	}
+	return nil
+}
+
+// validVideoID reports whether id looks like a YouTube video ID.
+func validVideoID(id string) bool {
+	if len(id) != 11 {
+		return false
+	}
+	for _, r := range id {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 // stopChannel tears down everything this pod runs for a channel so the next
 // startAsyncDiscovery starts from scratch: every poller (a multi-stream strategy
 // runs several) and its lease, the discovery loop and its reservation, and the
