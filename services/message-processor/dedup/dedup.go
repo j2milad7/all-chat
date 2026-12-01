@@ -43,6 +43,8 @@ const (
 	// the windows where the same native message can be ingested twice: the brief IRC↔EventSub
 	// handoff overlap (≤ one IRC sync) and Twitch webhook retries (seconds). 2 minutes is ample.
 	nativeDedupTTL = 2 * time.Minute
+	// InnerTube may replay older messages after a continuation refresh.
+	youtubeNativeDedupTTL = 24 * time.Hour
 )
 
 // Deduplicator provides message deduplication using Redis
@@ -101,7 +103,11 @@ func (d *Deduplicator) IsDuplicateNativeID(ctx context.Context, platform, native
 		return false, nil
 	}
 	key := fmt.Sprintf("%s:%s:%s", nativeDedupPrefix, platform, nativeID)
-	wasSet, err := d.client.SetNX(ctx, key, "1", nativeDedupTTL).Result()
+	ttl := nativeDedupTTL
+	if platform == "youtube" {
+		ttl = youtubeNativeDedupTTL
+	}
+	wasSet, err := d.client.SetNX(ctx, key, "1", ttl).Result()
 	if err != nil {
 		d.logger.Error("native-id dedup SetNX failed, failing open", zap.Error(err))
 		return false, err

@@ -202,3 +202,32 @@ func (r *Repository) SetChatBotSetting(ctx context.Context, userID uuid.UUID, se
 		userID, sender)
 	return err
 }
+
+type TimerLiveChannel struct {
+	Platform  string
+	ChannelID string
+}
+
+// TimerLiveChannels returns only the owner's configured, enabled chat sources.
+// The scheduler separately verifies each current broadcast in Redis.
+func (r *Repository) TimerLiveChannels(ctx context.Context, owner uuid.UUID) ([]TimerLiveChannel, error) {
+	rows, err := r.db.Query(ctx, `SELECT DISTINCT ocs.platform, ocs.channel_id
+		FROM overlay_chat_sources ocs
+		JOIN overlays o ON o.id = ocs.overlay_id
+		WHERE o.user_id = $1
+		  AND o.is_active = TRUE AND ocs.is_active = TRUE
+		  AND ocs.platform IN ('twitch', 'kick', 'youtube')`, owner)
+	if err != nil {
+		return nil, fmt.Errorf("timer live channels: %w", err)
+	}
+	defer rows.Close()
+	var sources []TimerLiveChannel
+	for rows.Next() {
+		var source TimerLiveChannel
+		if err := rows.Scan(&source.Platform, &source.ChannelID); err != nil {
+			return nil, fmt.Errorf("scan timer live channel: %w", err)
+		}
+		sources = append(sources, source)
+	}
+	return sources, rows.Err()
+}

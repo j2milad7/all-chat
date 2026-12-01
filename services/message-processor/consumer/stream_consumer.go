@@ -406,10 +406,16 @@ func (c *StreamConsumer) processMessage(ctx context.Context, msg redis.XMessage)
 	// channel.chat.message would carry, so the two collapse to one rendered message in whichever
 	// order they arrive. Twitch documents the two subscriptions as disjoint, so in practice only one
 	// is sent; keying on the native id makes that an assumption we cannot get wrong.
-	if c.nativeDedup != nil && rawMsg.Platform == "twitch" {
+	// A new YouTube continuation may replay an old renderer ID after minutes.
+	// Never collapse unrelated messages based on their text or author.
+	if c.nativeDedup != nil && (rawMsg.Platform == "twitch" ||
+		(rawMsg.Platform == "youtube" && rawMsg.Tags["youtube_message_id"] != "")) {
 		if nativeID := platformMessageID(rawMsg); nativeID != "" {
+			if rawMsg.Platform == "youtube" {
+				nativeID = strings.ToLower(rawMsg.ChannelID) + ":" + rawMsg.StreamID + ":" + nativeID
+			}
 			if dup, derr := c.nativeDedup.IsDuplicateNativeID(ctx, rawMsg.Platform, nativeID); derr == nil && dup {
-				c.logger.Debug("Dropping duplicate Twitch message by native id",
+				c.logger.Debug("Dropping duplicate platform message by native id",
 					zap.String("native_id", nativeID),
 					zap.String("channel", rawMsg.ChannelID),
 				)
