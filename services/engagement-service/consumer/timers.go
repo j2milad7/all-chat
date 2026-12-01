@@ -130,31 +130,17 @@ func (s *TimerScheduler) fireDue(ctx context.Context) {
 		if !timerDue(et.Timer, now, lines) {
 			continue
 		}
-		// Verified per-platform live sessions, not an OBS WebSocket/overlay LIVE badge,
-		// govern automatic posts. Offline ticks must not claim or advance the timer.
-		var live map[string]bool
-		if timerLiveOnlyEnabled() {
-			var liveErr error
-			live, liveErr = s.liveTimerPlatforms(ctx, et.Timer.UserID)
-			if liveErr != nil {
-				s.log.Warn("timer live-state check failed, skipping", zap.String("owner", et.Timer.UserID.String()), zap.Error(liveErr))
-				continue
-			}
-			if len(live) == 0 {
-				continue
-			}
-		}
 		if !s.store.ClaimChatTimer(ctx, et.Timer, lines) {
 			continue // another replica claimed it this tick
 		}
-		s.sendTimer(ctx, et, et.Timer.FireCount+1, live)
+		s.sendTimer(ctx, et, et.Timer.FireCount+1)
 	}
 }
 
 // sendTimer renders the claimed timer and posts it. The template renders with no
 // chatter context; {count} is the timer's fire count (this fire included), so a
 // streamer can show how many times it has run.
-func (s *TimerScheduler) sendTimer(ctx context.Context, et models.EnabledChatTimer, count int64, live map[string]bool) {
+func (s *TimerScheduler) sendTimer(ctx context.Context, et models.EnabledChatTimer, count int64) {
 	t := et.Timer
 	vars := chatcmd.Vars{Count: count, Platform: "twitch", Role: "everyone",
 		Fetch: chatcmd.HTTPFetch(ctx, chatcmd.FetchClient())}
@@ -171,9 +157,6 @@ func (s *TimerScheduler) sendTimer(ctx context.Context, et models.EnabledChatTim
 		}
 	}
 	for _, p := range chatTimerPlatforms(et.Premium) {
-		if live != nil && !live[p] {
-			continue // never post a timer to an offline platform
-		}
 		if err := s.out.BotSend(ctx, t.UserID.String(), text, p, announcer.PurposeTimer, ""); err != nil {
 			s.log.Info("chat timer send failed", zap.String("owner", t.UserID.String()),
 				zap.String("platform", p), zap.Error(err))
