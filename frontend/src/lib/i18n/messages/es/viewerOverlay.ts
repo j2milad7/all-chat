@@ -327,6 +327,10 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     buttonText: 'Visualización',
     heading: 'Ajustes de vista',
     chatOrderHeading: 'Orden del chat',
+    readAloudHeading: 'Leer el chat',
+    readChatAloud: 'Leer el chat en voz alta en este navegador',
+    readChatAloudNote:
+      'Usa la voz y los filtros de texto a voz de este overlay (voz del navegador). Si queda en silencio tras recargar, haz clic una vez en cualquier parte: los navegadores solo permiten la voz tras un clic.',
     activitySoundHeading: 'Sonido de actividad',
 
     showAvatars: 'Avatares',

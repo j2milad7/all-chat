@@ -122,6 +122,20 @@ export function ViewSettingsBar({ prefs, onChange, onTestActivitySound }: ViewSe
 
           <div className="mt-3 border-t border-border pt-3">
             <p className="mb-2 text-[11px] font-semibold tracking-wide text-text-dim uppercase">
+              {t('viewerOverlay.viewSettings.readAloudHeading')}
+            </p>
+            <ToggleSwitch
+              label={t('viewerOverlay.viewSettings.readChatAloud')}
+              checked={prefs.readChatAloud}
+              onChange={(checked) => onChange({ ...prefs, readChatAloud: checked })}
+            />
+            <p className="mt-2.5 text-xs text-text-dim">
+              {t('viewerOverlay.viewSettings.readChatAloudNote')}
+            </p>
+          </div>
+
+          <div className="mt-3 border-t border-border pt-3">
+            <p className="mb-2 text-[11px] font-semibold tracking-wide text-text-dim uppercase">
               {t('viewerOverlay.viewSettings.activitySoundHeading')}
             </p>
             <ToggleSwitch

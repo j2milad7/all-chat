@@ -66,6 +66,14 @@ export interface MonitorViewPrefs {
    * overlay. Off by default so no existing moderator's view flips under them.
    */
   newestFirst: boolean
+  /**
+   * J2Stream: read incoming chat aloud in THIS browser with the overlay's
+   * Text-to-Speech voice and filters (browser voice only). The OBS overlay
+   * keeps its own TTS; this is for the streamer listening on the monitor page.
+   * Off by default. Turning it on is a click, which is also the user gesture
+   * browsers require before speech may play.
+   */
+  readChatAloud: boolean
 }
 
 export const VIEW_PREFS_KEY = 'overlay-view-prefs'
@@ -81,6 +89,7 @@ export const DEFAULT_VIEW_PREFS: MonitorViewPrefs = {
   activitySoundVolume: 0.5,
   activitySoundPreset: 'ping',
   newestFirst: false,
+  readChatAloud: false,
 }
 
 /**
@@ -112,6 +121,9 @@ export function loadViewPrefs(): MonitorViewPrefs {
     // would make the pin edge and the render order disagree.
     if (typeof merged.newestFirst !== 'boolean') {
       merged.newestFirst = DEFAULT_VIEW_PREFS.newestFirst
+    }
+    if (typeof merged.readChatAloud !== 'boolean') {
+      merged.readChatAloud = DEFAULT_VIEW_PREFS.readChatAloud
     }
     return merged
   } catch {

@@ -151,8 +151,17 @@ describe('viewPrefs', () => {
       activitySoundVolume: 0.8,
       activitySoundPreset: 'chime',
       newestFirst: true,
+      readChatAloud: true,
     }
     saveViewPrefs(custom)
     expect(loadViewPrefs()).toEqual(custom)
+  })
+
+  it('keeps read-aloud off unless a boolean was saved', () => {
+    expect(DEFAULT_VIEW_PREFS.readChatAloud).toBe(false)
+    localStorage.setItem(VIEW_PREFS_KEY, JSON.stringify({ readChatAloud: 'yes' }))
+    expect(loadViewPrefs().readChatAloud).toBe(false)
+    localStorage.setItem(VIEW_PREFS_KEY, JSON.stringify({ readChatAloud: true }))
+    expect(loadViewPrefs().readChatAloud).toBe(true)
   })
 })

@@ -66,6 +66,9 @@ import { OverlayViewThemeToggle } from '@/components/overlay/OverlayViewThemeTog
 import { ViewSettingsBar } from '@/components/overlay/ViewSettingsBar'
 import { ResizableSplit } from '@/components/ResizableSplit'
 import { useOverlayStream } from '@/hooks/useOverlayStream'
+import { createTTSPlayer } from '@/lib/utils/ttsPlayer'
+import type { TTSPlayer } from '@/lib/utils/ttsPlayer'
+import { browserTtsSettings } from '@/lib/utils/ttsSettings'
 import { ApiError } from '@/lib/api/client'
 import { startDiscordAccountLink, startDiscordModerationReinvite } from '@/lib/api/discord'
 import {
@@ -190,6 +193,8 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
   // through it and the player itself gates on enabled/cooldown/volume, so
   // onChat needs no prefs in its dependency list.
   const activitySoundRef = useRef<SoundPlayer | null>(null)
+  // J2Stream: optional chat read-aloud in this browser (prefs.readChatAloud).
+  const ttsPlayerRef = useRef<TTSPlayer | null>(null)
 
   const onChat = useCallback((message: ChatMessage) => {
     setItems((prev) => [...prev, message].slice(-MAX_ITEMS))
@@ -202,6 +207,7 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
     if (isAudienceEvent(message)) {
       activitySoundRef.current?.play()
     }
+    ttsPlayerRef.current?.speak(message)
   }, [])
 
   const onMessageUpdate = useCallback((message: ChatMessage) => {
@@ -328,6 +334,28 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
   useEffect(() => {
     activitySoundRef.current?.updateSettings(toActivitySoundSettings(prefs))
   }, [prefs])
+
+  // Read chat aloud with the overlay's own TTS voice and filters. The player is
+  // created on first use and kept in step with prefs and the 30s config refresh.
+  const ttsDisplay = config?.display_settings
+  useEffect(() => {
+    if (!prefs.readChatAloud) {
+      ttsPlayerRef.current?.destroy()
+      ttsPlayerRef.current = null
+      return
+    }
+    const settings = browserTtsSettings((ttsDisplay ?? {}) as Record<string, unknown>, true)
+    if (ttsPlayerRef.current) ttsPlayerRef.current.updateSettings(settings)
+    else ttsPlayerRef.current = createTTSPlayer(settings)
+  }, [prefs.readChatAloud, ttsDisplay])
+
+  useEffect(
+    () => () => {
+      ttsPlayerRef.current?.destroy()
+      ttsPlayerRef.current = null
+    },
+    []
+  )
 
   // Preview the activity sound. Bypasses the player's cooldown/enabled gate so
   // "Test" always previews, and the click doubles as the user gesture browsers
