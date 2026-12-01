@@ -144,12 +144,16 @@ type Manager struct {
 	// Demand-driven gating (Phase 5 gap closure)
 	demandMu         sync.RWMutex
 	demandedChannels map[string]bool // channelID -> has demand; nil = no filtering (backward compat)
+	// Preserve WebSocket demand separately from command-based, headless demand.
+	overlayDemandedChannels map[string]bool
+	commandDemandedChannels map[string]bool
 
 	// Discovery give-up tracking: channels whose discovery loop stopped after
 	// maxDiscoveryDuration of fruitless polling. Periodic sync skips these until a
 	// refresh (demand re-assertion) clears the marker. Guarded by gaveUpMu.
 	gaveUpMu        sync.Mutex
 	gaveUpDiscovery map[string]bool
+	gaveUpAt        map[string]time.Time // headless commands periodically retry after pause
 
 	// Per-channel debounce timers for demand-loss. Cancelled if demand is restored
 	// before the timer fires, preventing brief WebSocket disconnects from killing
@@ -205,6 +209,7 @@ func NewManager(
 		companionProbedAt:        make(map[string]time.Time),
 		multiStreamRefreshAt:     make(map[string]time.Time),
 		gaveUpDiscovery:          make(map[string]bool),
+		gaveUpAt:                 make(map[string]time.Time),
 		demandStopTimers:         make(map[string]*time.Timer),
 		stopChan:                 make(chan struct{}),
 	}
@@ -707,6 +712,10 @@ func (m *Manager) giveUpDiscovery(state *DiscoveryState) {
 func (m *Manager) markDiscoveryGaveUp(channelID string) {
 	m.gaveUpMu.Lock()
 	m.gaveUpDiscovery[channelID] = true
+	if m.gaveUpAt == nil {
+		m.gaveUpAt = make(map[string]time.Time)
+	}
+	m.gaveUpAt[channelID] = time.Now()
 	m.gaveUpMu.Unlock()
 }
 
@@ -730,6 +739,7 @@ func (m *Manager) clearGaveUpForDemandChanges(prev, demanded map[string]bool) {
 		// Indexing a nil map yields false, so this is safe when either side is nil.
 		if prev[ch] != demanded[ch] {
 			delete(m.gaveUpDiscovery, ch)
+			delete(m.gaveUpAt, ch)
 			m.logger.Info("Demand change detected, clearing discovery give-up marker",
 				zap.String("channel_id", ch))
 		}
@@ -1418,6 +1428,82 @@ func (m *Manager) rebalanceStreamDemand(sourceCount int) int {
 	return sourceCount
 }
 
+// headlessCommandRetryPause throttles retries if YouTube was offline during
+// the previous discovery window. WebSocket-only overlays retain the upstream
+// explicit-Rediscover behaviour; only enabled headless commands retry.
+const headlessCommandRetryPause = 5 * time.Minute
+
+// mergeDemandChannels combines the latest connected-overlay snapshot with
+// enabled command channels. A nil overlay snapshot remains nil only until
+// the first demand update when no command is enabled (legacy behaviour).
+func mergeDemandChannels(overlays, commands map[string]bool) map[string]bool {
+	if overlays == nil && len(commands) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(overlays)+len(commands))
+	for channel := range overlays {
+		out[channel] = true
+	}
+	for channel := range commands {
+		out[channel] = true
+	}
+	return out
+}
+
+// refreshCommandDemand unions chatcmd:channels with connected overlay demand.
+// Command channels are validated against *active* registered YouTube sources,
+// so a stale Redis member or a disabled overlay cannot create a poller.
+func (m *Manager) refreshCommandDemand(ctx context.Context, sources []*sourcemanager.ActiveSource) {
+	if m.redisClient == nil {
+		return
+	}
+	members, err := m.redisClient.SMembers(ctx, "chatcmd:channels").Result()
+	if err != nil {
+		m.logger.Warn("Could not load chat-command demand; keeping previous demand",
+			zap.Error(err))
+		return
+	}
+	wanted := make(map[string]bool, len(members))
+	for _, member := range members {
+		wanted[strings.ToLower(member)] = true
+	}
+	commands := make(map[string]bool)
+	for _, source := range sources {
+		if source.IsActive && wanted["youtube:"+strings.ToLower(source.ChannelID)] {
+			commands[source.ChannelID] = true
+		}
+	}
+
+	m.demandMu.Lock()
+	prev := m.demandedChannels
+	m.commandDemandedChannels = commands
+	m.demandedChannels = mergeDemandChannels(m.overlayDemandedChannels, commands)
+	demanded := m.demandedChannels
+	m.demandMu.Unlock()
+
+	m.clearGaveUpForDemandChanges(prev, demanded)
+	m.cancelStopTimersForRestoredDemand(demanded)
+	m.retryParkedCommandDiscovery(commands)
+	m.reconcileDemand()
+}
+
+// retryParkedCommandDiscovery restarts headless monitoring after an offline
+// give-up, without causing indefinite rapid rediscovery or touching the
+// deliberate pause for ordinary viewer-controlled overlays.
+func (m *Manager) retryParkedCommandDiscovery(commands map[string]bool) {
+	m.gaveUpMu.Lock()
+	defer m.gaveUpMu.Unlock()
+	for channel := range commands {
+		if m.gaveUpDiscovery[channel] &&
+			time.Since(m.gaveUpAt[channel]) >= headlessCommandRetryPause {
+			delete(m.gaveUpDiscovery, channel)
+			delete(m.gaveUpAt, channel)
+			m.logger.Info("Retrying offline YouTube command channel without dock",
+				zap.String("channel_id", channel))
+		}
+	}
+}
+
 // syncSources queries source-manager for active YouTube sources and starts discovery
 func (m *Manager) syncSources(ctx context.Context) {
 	if m.smClient == nil {
@@ -1432,6 +1518,11 @@ func (m *Manager) syncSources(ctx context.Context) {
 		)
 		return
 	}
+
+	// An enabled chat command / message-count timer needs live chat messages
+	// even with no OBS Dock or overlay viewer connected. Source-manager's active
+	// registry still validates source ownership and overlay activation.
+	m.refreshCommandDemand(ctx, sources)
 
 	// Read before anything acts on a channel: a claimed channel must never reach
 	// the pin-change restart below, whose stopChannel would delete the stream-state
@@ -1867,7 +1958,9 @@ const demandStopDebounce = 5 * time.Minute
 func (m *Manager) UpdateDemandedChannels(demanded map[string]bool) {
 	m.demandMu.Lock()
 	prev := m.demandedChannels
-	m.demandedChannels = demanded
+	m.overlayDemandedChannels = demanded
+	m.demandedChannels = mergeDemandChannels(demanded, m.commandDemandedChannels)
+	demanded = m.demandedChannels
 	m.demandMu.Unlock()
 
 	m.logger.Info("Demanded channels updated",

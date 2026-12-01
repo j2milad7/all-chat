@@ -46,6 +46,14 @@ func (m *mockRepository) GetSourcesForOverlays(ctx context.Context, overlayIDs [
 	return result, nil
 }
 
+func (m *mockRepository) GetAllActiveSources(ctx context.Context) ([]*models.ActiveSource, error) {
+	result := make([]*models.ActiveSource, 0)
+	for _, sources := range m.sources {
+		result = append(result, sources...)
+	}
+	return result, nil
+}
+
 func newTestRedis(t *testing.T) (*miniredis.Miniredis, *redis.Client) {
 	t.Helper()
 	mr, err := miniredis.Run()
@@ -479,4 +487,51 @@ func TestReconcile_DropsStaleDemand(t *testing.T) {
 	sub.ReconcileForTest(context.Background())
 
 	assert.Empty(t, sub.GetDemandedSources(), "reconcile should drop demand with no connection key")
+}
+
+func TestHeadless_CommandsKeepAllThreeListenersDemandedWithoutDock(t *testing.T) {
+	mr, client := newTestRedis(t)
+	repo := &mockRepository{sources: map[string][]*models.ActiveSource{
+		"overlay-a": {
+			{ID: "tw", OverlayID: "overlay-a", Platform: "twitch", ChannelID: "streamer"},
+			{ID: "ki", OverlayID: "overlay-a", Platform: "kick", ChannelID: "streamer"},
+			{ID: "yt", OverlayID: "overlay-a", Platform: "youtube", ChannelID: "UC-A"},
+			{ID: "other", OverlayID: "overlay-a", Platform: "twitch", ChannelID: "other"},
+			{ID: "discord", OverlayID: "overlay-a", Platform: "discord", ChannelID: "streamer"},
+		},
+	}}
+	_, err := mr.SAdd("chatcmd:channels", "twitch:STREAMER", "kick:streamer", "youtube:uc-a", "discord:streamer")
+	require.NoError(t, err)
+	sub := demand.NewOverlayDemandSubscriber(client, repo, zap.NewNop())
+	require.NoError(t, sub.HydrateForTest(context.Background()))
+	got := sub.GetDemandedSources()
+	ids := make([]string, 0, len(got))
+	for _, src := range got {
+		ids = append(ids, src.SourceID)
+	}
+	assert.ElementsMatch(t, []string{"tw", "ki", "yt"}, ids)
+	mr.Del("chatcmd:channels")
+	sub.ReconcileForTest(context.Background())
+	assert.Empty(t, sub.GetDemandedSources(), "disabled commands must release headless demand")
+}
+
+func TestHeadless_OverlayAndCommandDemandUnionDeduplicates(t *testing.T) {
+	mr, client := newTestRedis(t)
+	repo := &mockRepository{sources: map[string][]*models.ActiveSource{
+		"overlay-a": {
+			{ID: "tw", OverlayID: "overlay-a", Platform: "twitch", ChannelID: "streamer"},
+			{ID: "ki", OverlayID: "overlay-a", Platform: "kick", ChannelID: "streamer"},
+		},
+	}}
+	require.NoError(t, mr.Set("overlay:connected:overlay-a", "1"))
+	_, err := mr.SAdd("chatcmd:channels", "twitch:streamer")
+	require.NoError(t, err)
+	sub := demand.NewOverlayDemandSubscriber(client, repo, zap.NewNop())
+	require.NoError(t, sub.HydrateForTest(context.Background()))
+	assert.Len(t, sub.GetDemandedSources(), 2, "a source must not be demanded twice")
+	mr.Del("overlay:connected:overlay-a")
+	sub.ReconcileForTest(context.Background())
+	got := sub.GetDemandedSources()
+	require.Len(t, got, 1, "headless command stays alive when Dock closes")
+	assert.Equal(t, "tw", got[0].SourceID)
 }

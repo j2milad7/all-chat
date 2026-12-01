@@ -55,6 +55,72 @@ func (m *MockDiscovery) DiscoverLiveStream(ctx context.Context, channelID string
 	return args.String(0), args.Error(1)
 }
 
+func TestMultiStream_HeadlessCommandsDemandYouTubeWithoutDock(t *testing.T) {
+	mr := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer client.Close()
+	manager := &Manager{
+		redisClient: client, logger: zap.NewNop(),
+		discovering: make(map[string]*DiscoveryState),
+		activeStreams: make(map[string]*Stream),
+		demandStopTimers: make(map[string]*time.Timer),
+		gaveUpDiscovery: make(map[string]bool),
+		gaveUpAt: make(map[string]time.Time),
+	}
+	ctx := context.Background()
+	sources := []*sourcemanager.ActiveSource{
+		{ID: "source-a", ChannelID: "UC-A", Platform: "youtube", IsActive: true},
+		{ID: "source-b", ChannelID: "UC-B", Platform: "youtube", IsActive: true},
+		{ID: "source-inactive", ChannelID: "UC-C", Platform: "youtube", IsActive: false},
+	}
+	_, err := mr.SAdd("chatcmd:channels", "youtube:UC-A", "youtube:UC-C")
+	require.NoError(t, err)
+	manager.refreshCommandDemand(ctx, sources)
+	assert.True(t, manager.demandedChannels["UC-A"], "command keeps source demanded without WebSocket")
+	assert.NotContains(t, manager.demandedChannels, "UC-B")
+	assert.NotContains(t, manager.demandedChannels, "UC-C", "inactive sources cannot be demanded")
+
+	// An enabled command may be deleted while the dock remains closed.
+	_, err = mr.SRem("chatcmd:channels", "youtube:UC-A")
+	require.NoError(t, err)
+	manager.refreshCommandDemand(ctx, sources)
+	assert.NotContains(t, manager.demandedChannels, "UC-A")
+
+	// A real dock connection must continue to demand its channel independently.
+	manager.UpdateDemandedChannels(map[string]bool{"UC-B": true})
+	manager.refreshCommandDemand(ctx, sources)
+	assert.True(t, manager.demandedChannels["UC-B"])
+}
+
+func TestMultiStream_HeadlessCommandRetriesAfterOfflineDiscoveryPause(t *testing.T) {
+	mr := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer client.Close()
+	manager := &Manager{
+		redisClient: client, logger: zap.NewNop(),
+		discovering: make(map[string]*DiscoveryState),
+		activeStreams: make(map[string]*Stream),
+		demandStopTimers: make(map[string]*time.Timer),
+		gaveUpDiscovery: make(map[string]bool),
+		gaveUpAt: make(map[string]time.Time),
+	}
+	_, err := mr.SAdd("chatcmd:channels", "youtube:UC-A")
+	require.NoError(t, err)
+	sources := []*sourcemanager.ActiveSource{
+		{ID: "source-a", ChannelID: "UC-A", Platform: "youtube", IsActive: true},
+	}
+	manager.refreshCommandDemand(context.Background(), sources)
+	manager.markDiscoveryGaveUp("UC-A")
+	manager.refreshCommandDemand(context.Background(), sources)
+	assert.True(t, manager.hasDiscoveryGivenUp("UC-A"), "retry must be delayed")
+
+	manager.gaveUpMu.Lock()
+	manager.gaveUpAt["UC-A"] = time.Now().Add(-headlessCommandRetryPause - time.Second)
+	manager.gaveUpMu.Unlock()
+	manager.refreshCommandDemand(context.Background(), sources)
+	assert.False(t, manager.hasDiscoveryGivenUp("UC-A"), "command demand restarts after cooldown")
+}
+
 // TestManager_OnOverlayConnected_CachedVideoID tests cached video ID path
 func TestManager_OnOverlayConnected_CachedVideoID(t *testing.T) {
 	if testing.Short() {
