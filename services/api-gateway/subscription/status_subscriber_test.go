@@ -294,3 +294,32 @@ func TestStatusSubscriberReconnectSucceedsAfterTransientFailure(t *testing.T) {
 		t.Fatal("Stop() timed out")
 	}
 }
+
+// TestStatusSubscriberStoresSnapshot: the J2Stream dashboard reads the last
+// status of each channel from StatusSnapshotKey.
+func TestStatusSubscriberStoresSnapshot(t *testing.T) {
+	mr, err := miniredis.Run()
+	require.NoError(t, err)
+	defer mr.Close()
+
+	client := newTestRedisClient(t, mr)
+	ss := newTestStatusSubscriber(t, client)
+	payload, err := json.Marshal(models.PlatformStatusData{
+		Platform: "kick", ChannelID: "myamsquad", Status: "reconnecting", ErrorMessage: "socket closed",
+	})
+	require.NoError(t, err)
+
+	ss.handleStatusMessage(context.Background(), string(payload))
+
+	raw := mr.HGet(StatusSnapshotKey, "kick:myamsquad")
+	require.NotEmpty(t, raw)
+	var got struct {
+		Status       string    `json:"status"`
+		ErrorMessage string    `json:"error_message"`
+		UpdatedAt    time.Time `json:"updated_at"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &got))
+	assert.Equal(t, "reconnecting", got.Status)
+	assert.Equal(t, "socket closed", got.ErrorMessage)
+	assert.False(t, got.UpdatedAt.IsZero())
+}
