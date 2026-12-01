@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -899,7 +900,7 @@ func (h *ChatSendHandler) sendStreamerKickMessage(ctx context.Context, user *mod
 	reqBody := map[string]interface{}{
 		"type":                "user",
 		"content":             message,
-		"broadcaster_user_id": broadcasterID,
+		"broadcaster_user_id": kickBroadcasterID(broadcasterID),
 	}
 
 	bodyBytes, err := json.Marshal(reqBody)
@@ -1820,7 +1821,7 @@ func (h *ChatSendHandler) sendKickMessage(ctx context.Context, session *models.V
 	reqBody := map[string]interface{}{
 		"type":                "user",
 		"content":             message,
-		"broadcaster_user_id": *streamer.KickID,
+		"broadcaster_user_id": kickBroadcasterID(*streamer.KickID),
 	}
 
 	bodyBytes, err := json.Marshal(reqBody)
@@ -1852,4 +1853,14 @@ func (h *ChatSendHandler) sendKickMessage(ctx context.Context, session *models.V
 	}
 
 	return nil
+}
+
+// kickBroadcasterID renders a Kick user id the way POST /public/v1/chat documents
+// it: a JSON number. Kick answers a quoted id with 400 "Invalid request". A
+// non-numeric id is passed through unchanged so Kick reports it.
+func kickBroadcasterID(id string) any {
+	if n, err := strconv.ParseInt(strings.TrimSpace(id), 10, 64); err == nil {
+		return n
+	}
+	return id
 }

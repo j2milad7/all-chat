@@ -433,7 +433,7 @@ func TestSendCustomBotKickMessage_TypeUserWithBotToken(t *testing.T) {
 
 	calls := transport.chatCalls()
 	require.Len(t, calls, 1)
-	assert.Equal(t, `{"broadcaster_user_id":"123456","content":"hello","type":"user"}`, calls[0].body)
+	assert.Equal(t, `{"broadcaster_user_id":123456,"content":"hello","type":"user"}`, calls[0].body)
 	assert.Equal(t, "Bearer bot-token", calls[0].authorization, "a custom Kick bot speaks with its OWN user token")
 }
 
@@ -448,7 +448,7 @@ func TestSendCustomBotKickMessage_LinkedKickAddressesLinkedChannel(t *testing.T)
 
 	calls := transport.chatCalls()
 	require.Len(t, calls, 1)
-	assert.Equal(t, `{"broadcaster_user_id":"130554250","content":"hello","type":"user"}`, calls[0].body)
+	assert.Equal(t, `{"broadcaster_user_id":130554250,"content":"hello","type":"user"}`, calls[0].body)
 	assert.Equal(t, "Bearer bot-token", calls[0].authorization)
 }
 
@@ -775,4 +775,11 @@ func (m *MockRefreshProvider) RefreshToken(ctx context.Context, refreshToken str
 		return nil, args.Error(1)
 	}
 	return args.Get(0).(*oauth2.Token), args.Error(1)
+}
+
+func TestKickBroadcasterID_IsAJSONNumber(t *testing.T) {
+	body, err := json.Marshal(map[string]any{"broadcaster_user_id": kickBroadcasterID("89757860")})
+	require.NoError(t, err)
+	assert.Equal(t, `{"broadcaster_user_id":89757860}`, string(body))
+	assert.Equal(t, "not-a-number", kickBroadcasterID("not-a-number"))
 }
