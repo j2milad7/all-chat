@@ -89,6 +89,33 @@ export const PRIORITY_EVENTS: ReadonlySet<string> = new Set<string>([
 
 const URL_REGEX = /https?:\/\/\S+/gi
 
+/** How long to wait for asynchronously loaded Web Speech voices. */
+const VOICE_LOAD_WAIT_MS = 1_500
+
+const ARABIC_SCRIPT_LANGS = ['fa', 'ar', 'ur', 'ps', 'ckb', 'sd', 'ug']
+
+type Script = 'arabic' | 'latin'
+
+/** The dominant writing system of the text, or null when it has no letters of either. */
+export function textScript(text: string): Script | null {
+  const arabic = (text.match(/\p{Script=Arabic}/gu) ?? []).length
+  const latin = (text.match(/\p{Script=Latin}/gu) ?? []).length
+  if (arabic === 0 && latin === 0) return null
+  return arabic > latin ? 'arabic' : 'latin'
+}
+
+function voiceScript(voice: { lang: string }): Script {
+  const lang = voice.lang.toLowerCase()
+  return ARABIC_SCRIPT_LANGS.some((l) => lang === l || lang.startsWith(l + '-'))
+    ? 'arabic'
+    : 'latin'
+}
+
+/** Languages to try for Arabic-script text: Persian first when it uses Persian-only letters. */
+function arabicScriptLangs(text: string): string[] {
+  return /[پچژگ]/.test(text) ? ['fa', 'ar', 'ur'] : ['ar', 'fa', 'ur']
+}
+
 interface QueueItem {
   message: ChatMessage
   priority: boolean
@@ -385,32 +412,111 @@ export function createTTSPlayer(initialSettings: TTSSettings, onFallback?: () =>
     }
   }
 
+  // Chrome and Edge lose `onend` when nothing references the utterance any
+  // more (it is garbage collected mid-speech), can stay paused, and can drop
+  // an utterance spoken right after cancel(). Each of these left `speaking`
+  // true forever, so TTS fell silent until the page was reloaded. Keep a
+  // reference, cancel only when something is actually queued, resume first,
+  // and never wait longer than the text could take to say.
+  let currentUtterance: SpeechSynthesisUtterance | null = null
+
   function speakBrowser(text: string): Promise<void> {
     return new Promise((resolve) => {
       if (!synth || typeof SpeechSynthesisUtterance === 'undefined') {
         resolve()
         return
       }
-      synth.cancel() // ensure no overlap (Pitfall 10)
-      const u = new SpeechSynthesisUtterance(text)
-      u.volume = settings.volume
-      u.rate = settings.rate
-      u.pitch = settings.pitch
-      const voices = synth.getVoices() ?? []
-      const match = settings.voice_uri
-        ? voices.find((v) => v.voiceURI === settings.voice_uri)
-        : undefined
-      if (match) {
-        u.voice = match
-      } else if (settings.voice_uri) {
-        console.warn(
-          `[TTS] Voice '${settings.voice_uri}' not available in this browser — using default (D-28)`
-        )
+      const engine = synth
+      let done = false
+      let watchdog: ReturnType<typeof setTimeout> | undefined
+      const finish = (): void => {
+        if (done) return
+        done = true
+        if (watchdog !== undefined) clearTimeout(watchdog)
+        currentUtterance = null
+        resolve()
       }
-      u.onend = (): void => resolve()
-      u.onerror = (): void => resolve()
-      synth.speak(u)
+
+      const run = (voices: SpeechSynthesisVoice[]): void => {
+        // No overlap (Pitfall 10); a needless cancel() can drop the next utterance.
+        if (currentUtterance || engine.speaking || engine.pending) engine.cancel()
+        try {
+          engine.resume?.()
+        } catch {
+          /* swallow */
+        }
+        const u = new SpeechSynthesisUtterance(text)
+        u.volume = settings.volume
+        u.rate = settings.rate
+        u.pitch = settings.pitch
+        const voice = pickVoice(text, voices)
+        if (voice) {
+          u.voice = voice
+          u.lang = voice.lang
+        } else if (settings.voice_uri) {
+          console.warn(
+            `[TTS] Voice '${settings.voice_uri}' not available in this browser — using default (D-28)`
+          )
+        }
+        u.onend = finish
+        u.onerror = finish
+        currentUtterance = u
+        const rate = settings.rate > 0.1 ? settings.rate : 0.1
+        const limitMs = Math.min(60_000, 4_000 + (text.length * 150) / rate)
+        watchdog = setTimeout(() => {
+          if (done) return
+          console.warn('[TTS] Speech did not finish in time — skipping to the next message')
+          try {
+            engine.cancel()
+          } catch {
+            /* swallow */
+          }
+          finish()
+        }, limitMs)
+        engine.speak(u)
+      }
+
+      const voices = engine.getVoices() ?? []
+      if (voices.length > 0 || !settings.voice_uri) {
+        run(voices)
+        return
+      }
+      // Voices load asynchronously (Edge's online voices especially); the
+      // first messages after a page load would otherwise use the default voice.
+      let waited = false
+      const onVoices = (): void => {
+        if (waited) return
+        waited = true
+        engine.removeEventListener?.('voiceschanged', onVoices)
+        run(engine.getVoices() ?? [])
+      }
+      engine.addEventListener?.('voiceschanged', onVoices)
+      setTimeout(onVoices, VOICE_LOAD_WAIT_MS)
     })
+  }
+
+  /**
+   * The configured voice, or — when the message is written in a script that
+   * voice cannot read (a Persian voice and an English message, or the other
+   * way round) — a voice for the message's script. A fallback prefers the
+   * configured voice's kind (Edge "Online" voices) and otherwise the first
+   * match. Without a configured voice the browser default is used.
+   */
+  function pickVoice(
+    text: string,
+    voices: SpeechSynthesisVoice[]
+  ): SpeechSynthesisVoice | undefined {
+    const configured = settings.voice_uri
+      ? voices.find((v) => v.voiceURI === settings.voice_uri)
+      : undefined
+    if (!configured) return undefined
+    const script = textScript(text)
+    if (script === null || voiceScript(configured) === script) return configured
+    const wanted = script === 'arabic' ? arabicScriptLangs(text) : ['en']
+    const candidates = voices.filter((v) => wanted.some((l) => v.lang.toLowerCase().startsWith(l)))
+    if (candidates.length === 0) return configured
+    const online = /online|natural/i.test(configured.name)
+    return candidates.find((v) => online === /online|natural/i.test(v.name)) ?? candidates[0]
   }
 
   async function speakElevenLabs(text: string): Promise<void> {
@@ -465,6 +571,7 @@ export function createTTSPlayer(initialSettings: TTSSettings, onFallback?: () =>
     }
     queue.length = 0
     cooldowns.clear()
+    currentUtterance = null
     speaking = false
   }
 
