@@ -112,6 +112,13 @@ export function ChatRow({
         'group flex gap-2 border-b border-border/60 px-3 py-1.5 text-sm leading-relaxed',
         mod && 'opacity-60'
       )}
+      // J2Stream: the view's chat text size scales the whole row (text, emotes,
+      // badges, avatar) so everything keeps its proportions.
+      style={
+        prefs.chatTextSize && prefs.chatTextSize !== 100
+          ? { zoom: prefs.chatTextSize / 100 }
+          : undefined
+      }
     >
       {prefs.showTimestamps && (
         <span className="shrink-0 pt-0.5 font-mono text-xs text-text-dim tabular-nums select-none">

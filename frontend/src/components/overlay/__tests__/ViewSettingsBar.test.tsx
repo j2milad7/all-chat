@@ -91,8 +91,16 @@ describe('ViewSettingsBar activity sound', () => {
 
   it('moving the volume slider calls onChange with the new volume', () => {
     const { onChange } = setup({ activitySoundEnabled: true, activitySoundVolume: 0.5 })
-    fireEvent.change(screen.getByRole('slider'), { target: { value: '0.3' } })
+    fireEvent.change(screen.getByRole('slider', { name: /volume/i }), { target: { value: '0.3' } })
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ activitySoundVolume: 0.3 }))
+  })
+
+  it('moving the chat text size slider calls onChange with the new size', () => {
+    const { onChange } = setup({})
+    fireEvent.change(screen.getByRole('slider', { name: /chat text size/i }), {
+      target: { value: '160' },
+    })
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ chatTextSize: 160 }))
   })
 
   it('clicking Test triggers the preview callback', () => {

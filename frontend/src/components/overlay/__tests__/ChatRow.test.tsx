@@ -68,6 +68,14 @@ function prefs(overrides: Partial<MonitorViewPrefs>): MonitorViewPrefs {
 }
 
 describe('ChatRow pref gating', () => {
+  it('scales the whole row by the chat text size', () => {
+    const { container, rerender } = render(<ChatRow item={makeItem()} />)
+    const row = container.firstElementChild as HTMLElement
+    expect(row.style.zoom).toBe('')
+    rerender(<ChatRow item={makeItem()} prefs={prefs({ chatTextSize: 150 })} />)
+    expect((container.firstElementChild as HTMLElement).style.zoom).toBe('1.5')
+  })
+
   it('shows all signals with default (all-on) prefs', () => {
     const { container } = render(<ChatRow item={makeItem()} />)
     expect(screen.getByLabelText('Twitch')).toBeInTheDocument() // platform glyph

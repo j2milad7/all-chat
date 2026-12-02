@@ -25,7 +25,11 @@ import { useEffect, useRef, useState } from 'react'
 
 import { SliderControl } from '@/components/appearance/SliderControl'
 import { ToggleSwitch } from '@/components/appearance/ToggleSwitch'
-import type { MonitorViewPrefs } from '@/app/overlay/[id]/view/viewPrefs'
+import {
+  CHAT_TEXT_SIZE_MAX,
+  CHAT_TEXT_SIZE_MIN,
+  type MonitorViewPrefs,
+} from '@/app/overlay/[id]/view/viewPrefs'
 import { useTranslations } from '@/lib/i18n'
 import { PRESET_NAMES } from '@/lib/utils/soundPlayer'
 
@@ -104,6 +108,18 @@ export function ViewSettingsBar({ prefs, onChange, onTestActivitySound }: ViewSe
                 onChange={(checked) => onChange({ ...prefs, [key]: checked })}
               />
             ))}
+          </div>
+
+          <div className="mt-3 border-t border-border pt-3">
+            <SliderControl
+              label={t('viewerOverlay.viewSettings.chatTextSize')}
+              value={prefs.chatTextSize}
+              min={CHAT_TEXT_SIZE_MIN}
+              max={CHAT_TEXT_SIZE_MAX}
+              step={10}
+              unit="%"
+              onChange={(v) => onChange({ ...prefs, chatTextSize: v })}
+            />
           </div>
 
           <div className="mt-3 border-t border-border pt-3">

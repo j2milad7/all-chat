@@ -74,7 +74,16 @@ export interface MonitorViewPrefs {
    * browsers require before speech may play.
    */
   readChatAloud: boolean
+  /**
+   * J2Stream: chat text size in percent (CHAT_TEXT_SIZE_MIN..MAX) for the Chat
+   * and History panels of THIS browser. Rows scale as a whole (text, emotes,
+   * badges, avatars), so a large size stays readable from a distance.
+   */
+  chatTextSize: number
 }
+
+export const CHAT_TEXT_SIZE_MIN = 80
+export const CHAT_TEXT_SIZE_MAX = 250
 
 export const VIEW_PREFS_KEY = 'overlay-view-prefs'
 
@@ -90,6 +99,7 @@ export const DEFAULT_VIEW_PREFS: MonitorViewPrefs = {
   activitySoundPreset: 'ping',
   newestFirst: false,
   readChatAloud: false,
+  chatTextSize: 100,
 }
 
 /**
@@ -125,6 +135,7 @@ export function loadViewPrefs(): MonitorViewPrefs {
     if (typeof merged.readChatAloud !== 'boolean') {
       merged.readChatAloud = DEFAULT_VIEW_PREFS.readChatAloud
     }
+    merged.chatTextSize = clampChatTextSize(merged.chatTextSize)
     return merged
   } catch {
     return { ...DEFAULT_VIEW_PREFS }
@@ -139,4 +150,10 @@ export function saveViewPrefs(prefs: MonitorViewPrefs): void {
   } catch {
     /* storage unavailable; prefs stay in-session only */
   }
+}
+
+/** A valid chat text size in percent; anything unusable falls back to 100. */
+export function clampChatTextSize(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_VIEW_PREFS.chatTextSize
+  return Math.min(CHAT_TEXT_SIZE_MAX, Math.max(CHAT_TEXT_SIZE_MIN, Math.round(value)))
 }
