@@ -327,6 +327,7 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     buttonText: 'Visualización',
     heading: 'Ajustes de vista',
     chatOrderHeading: 'Orden del chat',
+    chatTextSize: "Tamaño del texto del chat",
     readAloudHeading: 'Leer el chat',
     readChatAloud: 'Leer el chat en voz alta en este navegador',
     readChatAloudNote:

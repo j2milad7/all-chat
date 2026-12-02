@@ -356,6 +356,7 @@ export const viewerOverlay = {
     buttonText: 'Display',
     heading: 'View settings',
     chatOrderHeading: 'Chat order',
+    chatTextSize: "Chat text size",
     readAloudHeading: 'Read chat aloud',
     readChatAloud: 'Read chat aloud in this browser',
     readChatAloudNote:

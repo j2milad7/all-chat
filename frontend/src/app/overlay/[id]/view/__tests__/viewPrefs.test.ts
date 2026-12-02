@@ -152,6 +152,7 @@ describe('viewPrefs', () => {
       activitySoundPreset: 'chime',
       newestFirst: true,
       readChatAloud: true,
+      chatTextSize: 150,
     }
     saveViewPrefs(custom)
     expect(loadViewPrefs()).toEqual(custom)
@@ -163,5 +164,19 @@ describe('viewPrefs', () => {
     expect(loadViewPrefs().readChatAloud).toBe(false)
     localStorage.setItem(VIEW_PREFS_KEY, JSON.stringify({ readChatAloud: true }))
     expect(loadViewPrefs().readChatAloud).toBe(true)
+  })
+
+  it('keeps the chat text size a whole percent between the limits', () => {
+    expect(DEFAULT_VIEW_PREFS.chatTextSize).toBe(100)
+    for (const [saved, loaded] of [
+      [180, 180],
+      [999, 250],
+      [10, 80],
+      [133.4, 133],
+      ['big', 100],
+    ] as const) {
+      localStorage.setItem(VIEW_PREFS_KEY, JSON.stringify({ chatTextSize: saved }))
+      expect(loadViewPrefs().chatTextSize).toBe(loaded)
+    }
   })
 })
