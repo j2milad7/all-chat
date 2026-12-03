@@ -196,7 +196,7 @@ export interface DisplaySettings {
 
   // Core
   tts_enabled?: boolean
-  tts_provider?: 'browser' | 'elevenlabs'
+  tts_provider?: 'browser' | 'elevenlabs' | 'azure'
   tts_volume?: number
 
   // Web Speech API options

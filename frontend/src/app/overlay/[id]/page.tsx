@@ -86,6 +86,8 @@ import { createSoundPlayer } from '@/lib/utils/soundPlayer'
 import type { SoundPlayer, SoundSettings } from '@/lib/utils/soundPlayer'
 import { createTTSPlayer } from '@/lib/utils/ttsPlayer'
 import type { TTSPlayer, TTSSettings } from '@/lib/utils/ttsPlayer'
+import { overlaySpeakAccess, overlayTtsSettings } from '@/lib/utils/ttsSettings'
+import { useTtsUnlock } from '@/lib/hooks/useTtsUnlock'
 import { messageExpiry, nextFadeDelayMs } from '@/lib/utils/messageFade'
 import { resolveOverlayKind } from '@/lib/utils/overlayKind'
 import { AlertPlayer, useAlertQueue } from '@/components/overlays/AlertBox'
@@ -231,6 +233,7 @@ export default function OBSOverlayPage({ params }: { params: Promise<{ id: strin
     ],
   })
   const ttsFallbackToastShownRef = useRef(false)
+  useTtsUnlock(ttsPlayerRef)
 
   // Bubble palette: 2+ fills cycled down the feed, and the per-row slot that
   // decides which one a row gets. Empty palette ⇒ no slot attribute is written.
@@ -570,66 +573,16 @@ export default function OBSOverlayPage({ params }: { params: Promise<{ id: strin
       soundPlayerRef.current = createSoundPlayer(newSoundSettings)
     }
 
-    const ttsLoaded: TTSSettings = {
-      enabled: display.tts_enabled === true,
-      provider: display.tts_provider === 'elevenlabs' ? 'elevenlabs' : 'browser',
-      volume: typeof display.tts_volume === 'number' ? display.tts_volume : 0.8,
-      voice_uri: typeof display.tts_voice_uri === 'string' ? display.tts_voice_uri : undefined,
-      rate: typeof display.tts_rate === 'number' ? display.tts_rate : 1.0,
-      pitch: typeof display.tts_pitch === 'number' ? display.tts_pitch : 1.0,
-      filter_mode:
-        display.tts_filter_mode === 'all' || display.tts_filter_mode === 'priority_only'
-          ? display.tts_filter_mode
-          : 'sample',
-      sample_rate: typeof display.tts_sample_rate === 'number' ? display.tts_sample_rate : 0.25,
-      max_queue: typeof display.tts_max_queue === 'number' ? display.tts_max_queue : 5,
-      messages_per_minute:
-        typeof display.tts_messages_per_minute === 'number' ? display.tts_messages_per_minute : 8,
-      user_cooldown_seconds:
-        typeof display.tts_user_cooldown_seconds === 'number'
-          ? display.tts_user_cooldown_seconds
-          : 30,
-      staleness_seconds:
-        typeof display.tts_staleness_seconds === 'number' ? display.tts_staleness_seconds : 15,
-      priority_events: display.tts_priority_events !== false,
-      priority_bits_min:
-        typeof display.tts_priority_bits_min === 'number' ? display.tts_priority_bits_min : 0,
-      read_username: display.tts_read_username !== false,
-      read_platform: display.tts_read_platform === true,
-      max_message_chars:
-        typeof display.tts_max_message_chars === 'number' ? display.tts_max_message_chars : 200,
-      skip_emote_only: display.tts_skip_emote_only !== false,
-      enabled_platforms: Array.isArray(display.tts_enabled_platforms)
-        ? display.tts_enabled_platforms.filter((p: unknown): p is string => typeof p === 'string')
-        : [
-            'twitch',
-            'youtube',
-            'kick',
-            'tiktok',
-            'owncast',
-            'goodgame',
-            'picarto',
-            'facebook',
-            'instagram',
-            'altstream',
-            'discord',
-          ],
-      skip_links: display.tts_skip_links !== false,
-      skip_allchat_sent: display.tts_skip_allchat_sent !== false,
-    }
-
-    // For the ElevenLabs branch, hydrate the runtime fetch
-    // endpoint + tts_token JWT (read from the URL query string produced by
-    // Plan 02's rotate-token / GET /tts-config). Voice-fallback contract:
-    // when `voiceId` is empty, Plan 02's HandleTTS substitutes cfg.VoiceID
-    // from the saved overlay_tts_configs row (no DB round-trip here).
-    if (ttsLoaded.provider === 'elevenlabs') {
-      const urlParams = new URLSearchParams(window.location.search)
-      const tokenFromUrl = urlParams.get('tts_token') ?? undefined
-      ttsLoaded.ttsEndpoint = `/api/v1/overlays/${id}/tts`
-      ttsLoaded.ttsToken = tokenFromUrl
-      ttsLoaded.voiceId = ''
-    }
+    // Same settings builder as the monitor view and the editor preview, so
+    // every page speaks with the overlay's provider, voice and filters. The
+    // remote voice (Azure, ElevenLabs) is authorised by the OBS URL's
+    // tts_token (GET /tts-config or /azure-tts mints it).
+    const ttsToken = new URLSearchParams(window.location.search).get('tts_token') ?? undefined
+    const ttsLoaded: TTSSettings = overlayTtsSettings(
+      display as Record<string, unknown>,
+      display.tts_enabled === true,
+      overlaySpeakAccess(id, ttsToken)
+    )
 
     ttsSettingsRef.current = ttsLoaded
     if (ttsPlayerRef.current) {

@@ -86,6 +86,8 @@ import { createSoundPlayer } from '@/lib/utils/soundPlayer'
 import type { SoundPlayer, SoundSettings } from '@/lib/utils/soundPlayer'
 import { createTTSPlayer } from '@/lib/utils/ttsPlayer'
 import type { TTSPlayer, TTSSettings } from '@/lib/utils/ttsPlayer'
+import { overlayTtsSettings, ownerSpeakAccess } from '@/lib/utils/ttsSettings'
+import { useTtsUnlock } from '@/lib/hooks/useTtsUnlock'
 import { resolveUsernameColor } from '@/lib/utils/usernameColor'
 import { joinPreviewCss, scopeCustomCss } from '@/lib/theme-marketplace/scope-css'
 import '@/styles/events.css'
@@ -251,15 +253,11 @@ export default function OverlayEmbedPage({ params }: { params: Promise<{ id: str
   })
   const ttsFallbackToastShownRef = useRef(false)
 
-  // Cached ElevenLabs runtime params (endpoint / token / voice_id), loaded once
-  // from GET /tts-config. The TTS_SETTINGS_UPDATE postMessage from the editor
-  // only carries display_settings; these runtime fields must survive those
-  // updates so the fetch path keeps working after the editor tweaks settings.
-  const elevenLabsRuntimeRef = useRef<{
-    ttsEndpoint?: string
-    ttsToken?: string
-    voiceId?: string
-  }>({})
+  // J2Stream: the preview speaks remote voices (Azure, ElevenLabs) through
+  // the owner's speak endpoint, authorised by the session cookie, and shares
+  // the server's audio cache with the OBS overlay and the monitor view.
+  const ownerAccessRef = useRef(ownerSpeakAccess(id))
+  useTtsUnlock(ttsPlayerRef)
 
   const handleTTSFallback = useCallback(() => {
     if (ttsFallbackToastShownRef.current) return
@@ -412,7 +410,7 @@ export default function OverlayEmbedPage({ params }: { params: Promise<{ id: str
         const prev = ttsSettingsRef.current
         const newSettings: TTSSettings = {
           enabled: s.tts_enabled ?? prev.enabled,
-          provider: (s.tts_provider ?? prev.provider) as 'browser' | 'elevenlabs',
+          provider: (s.tts_provider ?? prev.provider) as TTSSettings['provider'],
           volume: s.tts_volume ?? prev.volume,
           voice_uri: s.tts_voice_uri ?? prev.voice_uri,
           rate: s.tts_rate ?? prev.rate,
@@ -435,12 +433,9 @@ export default function OverlayEmbedPage({ params }: { params: Promise<{ id: str
           enabled_platforms: Array.isArray(s.tts_enabled_platforms)
             ? s.tts_enabled_platforms
             : prev.enabled_platforms,
-          // Preserve the ElevenLabs runtime params across settings updates. The
-          // editor only sends display_settings; the endpoint/token comes from
-          // the one-shot /tts-config GET on mount.
-          ttsEndpoint: elevenLabsRuntimeRef.current.ttsEndpoint ?? prev.ttsEndpoint,
-          ttsToken: elevenLabsRuntimeRef.current.ttsToken ?? prev.ttsToken,
-          voiceId: elevenLabsRuntimeRef.current.voiceId ?? prev.voiceId,
+        }
+        if (newSettings.provider !== 'browser') {
+          newSettings.ttsEndpoint = ownerAccessRef.current.endpoint
         }
         ttsSettingsRef.current = newSettings
         if (ttsPlayerRef.current) {
@@ -582,88 +577,11 @@ export default function OverlayEmbedPage({ params }: { params: Promise<{ id: str
           soundPlayerRef.current = createSoundPlayer(newSoundSettings)
         }
 
-        const ttsLoaded: TTSSettings = {
-          enabled: display.tts_enabled === true,
-          provider: display.tts_provider === 'elevenlabs' ? 'elevenlabs' : 'browser',
-          volume: typeof display.tts_volume === 'number' ? display.tts_volume : 0.8,
-          voice_uri: typeof display.tts_voice_uri === 'string' ? display.tts_voice_uri : undefined,
-          rate: typeof display.tts_rate === 'number' ? display.tts_rate : 1.0,
-          pitch: typeof display.tts_pitch === 'number' ? display.tts_pitch : 1.0,
-          filter_mode:
-            display.tts_filter_mode === 'all' || display.tts_filter_mode === 'priority_only'
-              ? display.tts_filter_mode
-              : 'sample',
-          sample_rate: typeof display.tts_sample_rate === 'number' ? display.tts_sample_rate : 0.25,
-          max_queue: typeof display.tts_max_queue === 'number' ? display.tts_max_queue : 5,
-          messages_per_minute:
-            typeof display.tts_messages_per_minute === 'number'
-              ? display.tts_messages_per_minute
-              : 8,
-          user_cooldown_seconds:
-            typeof display.tts_user_cooldown_seconds === 'number'
-              ? display.tts_user_cooldown_seconds
-              : 30,
-          staleness_seconds:
-            typeof display.tts_staleness_seconds === 'number' ? display.tts_staleness_seconds : 15,
-          priority_events: display.tts_priority_events !== false,
-          priority_bits_min:
-            typeof display.tts_priority_bits_min === 'number' ? display.tts_priority_bits_min : 0,
-          read_username: display.tts_read_username !== false,
-          read_platform: display.tts_read_platform === true,
-          max_message_chars:
-            typeof display.tts_max_message_chars === 'number' ? display.tts_max_message_chars : 200,
-          skip_emote_only: display.tts_skip_emote_only !== false,
-          skip_links: display.tts_skip_links !== false,
-          skip_allchat_sent: display.tts_skip_allchat_sent !== false,
-          enabled_platforms: Array.isArray(display.tts_enabled_platforms)
-            ? display.tts_enabled_platforms.filter(
-                (p: unknown): p is string => typeof p === 'string'
-              )
-            : [
-                'twitch',
-                'youtube',
-                'kick',
-                'tiktok',
-                'owncast',
-                'goodgame',
-                'picarto',
-                'facebook',
-                'instagram',
-                'altstream',
-                'discord',
-              ],
-        }
-
-        // For the ElevenLabs branch, hydrate the runtime fetch endpoint +
-        // tts_token JWT. The editor preview is authed (user JWT in
-        // localStorage), so we can call GET /tts-config to recover the obs_url
-        // and extract the token query param — mirroring the live overlay's
-        // URLSearchParams read.
-        if (ttsLoaded.provider === 'elevenlabs') {
-          try {
-            const meta = await overlaysApi.getTTSConfig(id)
-            if (meta.has_elevenlabs_config && meta.obs_url) {
-              try {
-                const u = new URL(meta.obs_url, window.location.origin)
-                const t = u.searchParams.get('tts_token') ?? undefined
-                elevenLabsRuntimeRef.current = {
-                  ttsEndpoint: `/api/v1/overlays/${id}/tts`,
-                  ttsToken: t,
-                  voiceId: meta.voice_id ?? '',
-                }
-                ttsLoaded.ttsEndpoint = elevenLabsRuntimeRef.current.ttsEndpoint
-                ttsLoaded.ttsToken = elevenLabsRuntimeRef.current.ttsToken
-                ttsLoaded.voiceId = elevenLabsRuntimeRef.current.voiceId
-              } catch {
-                // Bad URL — silently skip; editor preview won't play ElevenLabs,
-                // but browser voice still works.
-              }
-            }
-          } catch {
-            // Non-fatal — if the overlay has no key saved yet, the proxy isn't
-            // reachable anyway and the player will fall back to browser voice.
-          }
-        }
+        const ttsLoaded: TTSSettings = overlayTtsSettings(
+          display as Record<string, unknown>,
+          display.tts_enabled === true,
+          ownerSpeakAccess(id)
+        )
 
         ttsSettingsRef.current = ttsLoaded
         if (ttsPlayerRef.current) {

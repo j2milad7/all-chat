@@ -213,6 +213,28 @@ export const overlayEditor = {
     provider: 'Voice provider',
     providerBrowser: 'Browser (free)',
     providerElevenLabs: 'ElevenLabs (premium)',
+    providerAzure: 'Azure Speech (premium)',
+    azureNote:
+      'One Azure Speech key for your whole account: every overlay uses it. The OBS overlay and the monitor view share the audio, so a message read in both costs one request.',
+    azureKey: 'Azure Speech key',
+    azureKeySavedPlaceholder: 'Saved. Type a new key to replace it',
+    azureRegion: 'Region',
+    azureRegionNote: 'The region of your Speech resource in the Azure portal, e.g. westeurope.',
+    azureVoice: 'Voice',
+    azureLoadVoices: 'Load voices',
+    azureLoadingVoices: 'Loading voices…',
+    azureVoicesNeedKey: 'Enter the key and region, then load the voices',
+    azureVoicesError: 'Could not load the voices. Check the key and region.',
+    azureSave: 'Save',
+    azureSaving: 'Saving…',
+    azureSavedToast: 'Azure Speech saved',
+    azureSaveFailedToast: 'Could not save Azure Speech',
+    azureRemove: 'Remove key',
+    azureRemovedToast: 'Azure Speech key removed',
+    azureStatus: 'Saved: {voice} ({region})',
+    azureObsUrlNote:
+      'Paste this URL into OBS as your browser source so the overlay can use Azure Speech.',
+    remotePreviewFailedToast: 'Could not play the voice. Check the saved key.',
     // Follows a <PremiumUpsellLink />, which carries its own copy. One key
     // rather than three: the three sites were byte-identical.
     upsellSuffix: 'to use ElevenLabs voices.',

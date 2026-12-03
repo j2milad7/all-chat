@@ -32,23 +32,49 @@ const ALL_PLATFORMS = [
   'discord',
 ]
 
+/** Where a remote voice (Azure, ElevenLabs) is fetched from. */
+export interface RemoteTtsAccess {
+  /** POST endpoint returning audio/mpeg. */
+  endpoint: string
+  /** The OBS URL's tts_token. Omitted when the request rides the owner's session cookie. */
+  token?: string
+}
+
+/** The OBS overlay's speak endpoint (authorised by the OBS URL's tts_token). */
+export function overlaySpeakAccess(overlayId: string, token: string | undefined): RemoteTtsAccess {
+  return { endpoint: `/api/v1/overlays/${overlayId}/tts/speak`, token }
+}
+
+/** The signed-in owner's speak endpoint (monitor view, editor preview). */
+export function ownerSpeakAccess(overlayId: string): RemoteTtsAccess {
+  return { endpoint: `/api/v1/overlays/${overlayId}/tts/speak-owner` }
+}
+
 /**
- * The overlay's browser Text-to-Speech settings, read from its public
- * display_settings with the same defaults the OBS overlay applies. Used by the
- * monitor view (/overlay/{id}/view) to read chat aloud in the streamer's own
- * browser. ElevenLabs needs the overlay's TTS token, which only the OBS URL
- * carries, so the monitor always speaks with the browser voice.
+ * J2Stream: the overlay's Text-to-Speech settings, read from its
+ * display_settings with the same defaults everywhere. The OBS overlay, the
+ * monitor view (/overlay/{id}/view) and the editor preview all build their
+ * player from this, so they speak with the same provider (browser, Azure or
+ * ElevenLabs), voice and filters. Only where the remote audio comes from
+ * differs (`remote`): the OBS overlay uses its tts_token, the owner's pages
+ * use their session. Both hit the same server cache, so one message costs
+ * one provider request however many pages read it.
  */
-export function browserTtsSettings(
+export function overlayTtsSettings(
   display: Record<string, unknown>,
-  enabled: boolean
+  enabled: boolean,
+  remote?: RemoteTtsAccess
 ): TTSSettings {
   const num = (key: string, fallback: number) =>
     typeof display[key] === 'number' ? (display[key] as number) : fallback
   const mode = display.tts_filter_mode
+  const provider =
+    display.tts_provider === 'azure' || display.tts_provider === 'elevenlabs'
+      ? display.tts_provider
+      : 'browser'
   return {
     enabled,
-    provider: 'browser',
+    provider,
     volume: num('tts_volume', 0.8),
     voice_uri: typeof display.tts_voice_uri === 'string' ? display.tts_voice_uri : undefined,
     rate: num('tts_rate', 1.0),
@@ -70,5 +96,7 @@ export function browserTtsSettings(
     enabled_platforms: Array.isArray(display.tts_enabled_platforms)
       ? display.tts_enabled_platforms.filter((p: unknown): p is string => typeof p === 'string')
       : ALL_PLATFORMS,
+    ttsEndpoint: provider === 'browser' ? undefined : remote?.endpoint,
+    ttsToken: provider === 'browser' ? undefined : remote?.token,
   }
 }
