@@ -29,7 +29,10 @@
  *  - Per-user cooldown (D-35) — priority bypasses
  *  - Token-bucket rate limiter (D-36) — priority bypasses
  *  - Staleness check at dequeue (D-37)
- *  - Session-wide ElevenLabs → Web Speech fallback on any error (D-38)
+ *  - Session-wide remote (Azure/ElevenLabs) → Web Speech fallback on any error (D-38)
+ *  - J2Stream: sampling decided by the message id, so every page reading the
+ *    same overlay picks the same messages (and the server cache then serves
+ *    them one provider request each)
  *  - Web Speech voice-URI persistence with console.warn fallback (D-28)
  */
 
@@ -37,7 +40,7 @@ import type { ChatMessage, EventType } from '@/lib/types/message'
 
 export interface TTSSettings {
   enabled: boolean
-  provider: 'browser' | 'elevenlabs'
+  provider: 'browser' | 'elevenlabs' | 'azure'
   volume: number
   voice_uri?: string
   rate: number
@@ -62,14 +65,21 @@ export interface TTSSettings {
    */
   skip_allchat_sent?: boolean
   enabled_platforms: string[]
-  // ElevenLabs runtime (optional; populated when provider === 'elevenlabs')
+  // Remote voice runtime (provider 'azure' or 'elevenlabs'). ttsEndpoint is
+  // the speak endpoint; ttsToken is the OBS URL's tts_token, absent when the
+  // request rides the owner's session cookie (monitor view, editor preview).
   ttsEndpoint?: string
   ttsToken?: string
-  voiceId?: string
 }
 
 export interface TTSPlayer {
   speak(message: ChatMessage): void
+  /**
+   * Call from a click or tap. iOS Safari only lets an <audio> element play
+   * when it was first played inside a user gesture; this plays a moment of
+   * silence on the element every remote message reuses.
+   */
+  unlock(): void
   updateSettings(settings: TTSSettings): void
   destroy(): void
 }
@@ -98,6 +108,9 @@ const URL_REGEX = /https?:\/\/\S+/gi
 /** How long to wait for asynchronously loaded Web Speech voices. */
 const VOICE_LOAD_WAIT_MS = 1_500
 
+/** How long the browser voice stands in after a remote voice failed. */
+const REMOTE_RETRY_MS = 60_000
+
 const ARABIC_SCRIPT_LANGS = ['fa', 'ar', 'ur', 'ps', 'ckb', 'sd', 'ug']
 
 type Script = 'arabic' | 'latin'
@@ -120,6 +133,49 @@ function voiceScript(voice: { lang: string }): Script {
 /** Languages to try for Arabic-script text: Persian first when it uses Persian-only letters. */
 function arabicScriptLangs(text: string): string[] {
   return /[پچژگ]/.test(text) ? ['fa', 'ar', 'ur'] : ['ar', 'fa', 'ur']
+}
+
+/**
+ * A stable number in [0, 1) for a message, so every page that samples the
+ * same chat (OBS overlay, monitor view) keeps the same messages. FNV-1a over
+ * the message id; messages without one fall back to Math.random().
+ */
+export function sampleValue(message: ChatMessage): number {
+  const id = message.id
+  if (!id) return Math.random()
+  let h = 0x811c9dc5
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h / 0x1_0000_0000
+}
+
+/** A 50 ms silent WAV, played inside a user gesture to unlock <audio> on iOS. */
+function silentWavUrl(): string {
+  const samples = 400 // 8 kHz, 8-bit mono
+  const bytes = new Uint8Array(44 + samples)
+  const view = new DataView(bytes.buffer)
+  const ascii = (off: number, str: string): void => {
+    for (let i = 0; i < str.length; i++) bytes[off + i] = str.charCodeAt(i)
+  }
+  ascii(0, 'RIFF')
+  view.setUint32(4, 36 + samples, true)
+  ascii(8, 'WAVE')
+  ascii(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, 1, true)
+  view.setUint32(24, 8000, true)
+  view.setUint32(28, 8000, true)
+  view.setUint16(32, 1, true)
+  view.setUint16(34, 8, true)
+  ascii(36, 'data')
+  view.setUint32(40, samples, true)
+  bytes.fill(128, 44)
+  let bin = ''
+  for (const b of bytes) bin += String.fromCharCode(b)
+  return `data:audio/wav;base64,${btoa(bin)}`
 }
 
 interface QueueItem {
@@ -172,7 +228,7 @@ function raidViewers(msg: ChatMessage): number {
  * createTTSPlayer constructs a TTSPlayer with the given initial settings.
  *
  * @param initialSettings - initial TTSSettings (usually loaded from display_settings)
- * @param onFallback - called once per session when ElevenLabs first fails (D-38)
+ * @param onFallback - called once per session when the remote voice first fails (D-38)
  */
 export function createTTSPlayer(initialSettings: TTSSettings, onFallback?: () => void): TTSPlayer {
   let settings: TTSSettings = { ...initialSettings }
@@ -181,6 +237,7 @@ export function createTTSPlayer(initialSettings: TTSSettings, onFallback?: () =>
   let bucketTokens = settings.messages_per_minute
   let bucketLastRefill = Date.now()
   let sessionFallback = false
+  let fallbackUntil = 0
   let speaking = false
 
   const synth =
@@ -332,7 +389,7 @@ export function createTTSPlayer(initialSettings: TTSSettings, onFallback?: () =>
     // D-31 sampling / priority gating
     if (!priority) {
       if (settings.filter_mode === 'priority_only') return
-      if (settings.filter_mode === 'sample' && Math.random() >= settings.sample_rate) return
+      if (settings.filter_mode === 'sample' && sampleValue(message) >= settings.sample_rate) return
     }
 
     const uname = (message.user?.username ?? '').toLowerCase()
@@ -393,13 +450,17 @@ export function createTTSPlayer(initialSettings: TTSSettings, onFallback?: () =>
 
     speaking = true
     try {
-      if (sessionFallback || settings.provider === 'browser') {
+      if (Date.now() < fallbackUntil || settings.provider === 'browser') {
         await speakBrowser(text)
       } else {
-        await speakElevenLabs(text)
+        await speakRemote(text)
       }
     } catch {
-      // D-38: ElevenLabs failure → switch session to Web Speech
+      // D-38: remote voice failure → Web Speech. J2Stream: only for a minute,
+      // then the remote voice is tried again; a phone browser often has no
+      // voice for the chat's language, so a permanent switch would leave it
+      // reading Persian with an English voice until reload.
+      fallbackUntil = Date.now() + REMOTE_RETRY_MS
       if (!sessionFallback) {
         sessionFallback = true
         try {
@@ -526,38 +587,84 @@ export function createTTSPlayer(initialSettings: TTSSettings, onFallback?: () =>
     return candidates.find((v) => online === /online|natural/i.test(v.name)) ?? candidates[0]
   }
 
-  async function speakElevenLabs(text: string): Promise<void> {
-    if (!settings.ttsEndpoint || !settings.ttsToken) {
-      throw new Error('ElevenLabs endpoint or token not configured')
+  // One <audio> element for every remote message, so the iOS unlock (a
+  // play() inside a tap) keeps applying to later messages.
+  let remoteAudio: HTMLAudioElement | null = null
+  function audioElement(): HTMLAudioElement | null {
+    if (typeof Audio === 'undefined') return null
+    if (!remoteAudio) remoteAudio = new Audio()
+    return remoteAudio
+  }
+
+  let unlocked = false
+  function unlock(): void {
+    const audio = audioElement()
+    if (unlocked || !audio || !audio.paused) return
+    try {
+      audio.src = silentWavUrl()
+      void audio
+        .play()
+        .then(() => {
+          unlocked = true
+        })
+        .catch(() => {})
+    } catch {
+      /* swallow */
     }
-    // SECURITY (audit M17): tts_token is sent via Authorization header and
-    // voice via JSON body — no longer leaked into nginx/gateway access logs.
-    const resp = await fetch(`${settings.ttsEndpoint}`, {
+    try {
+      synth?.resume?.()
+    } catch {
+      /* swallow */
+    }
+  }
+
+  async function speakRemote(text: string): Promise<void> {
+    if (!settings.ttsEndpoint) {
+      throw new Error('remote voice endpoint not configured')
+    }
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    // SECURITY (audit M17): the tts_token travels in the Authorization header.
+    if (settings.ttsToken) headers.Authorization = `Bearer ${settings.ttsToken}`
+    const resp = await fetch(settings.ttsEndpoint, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${settings.ttsToken}`,
-      },
-      body: JSON.stringify({ text, voice: settings.voiceId ?? '' }),
+      headers,
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        text,
+        provider: settings.provider,
+        rate: settings.rate,
+        pitch: settings.pitch,
+      }),
     })
     if (!resp.ok) {
-      throw new Error(`ElevenLabs proxy ${resp.status}`)
+      throw new Error(`TTS speak ${resp.status}`)
     }
     const blob = await resp.blob()
-    const audio = new Audio(URL.createObjectURL(blob))
+    const audio = audioElement()
+    if (!audio) return
+    const url = URL.createObjectURL(blob)
+    audio.src = url
     audio.volume = settings.volume
-    await new Promise<void>((resolve) => {
-      const cleanup = (): void => {
+    await new Promise<void>((resolve, reject) => {
+      // Never wait longer than the clip could take; a stalled element must
+      // not silence TTS until reload.
+      const watchdog = setTimeout(() => done(), Math.min(60_000, 6_000 + text.length * 200))
+      const done = (err?: unknown): void => {
+        clearTimeout(watchdog)
+        audio.onended = null
+        audio.onerror = null
         try {
-          URL.revokeObjectURL(audio.src)
+          URL.revokeObjectURL(url)
         } catch {
           /* swallow */
         }
-        resolve()
+        if (err) reject(err)
+        else resolve()
       }
-      audio.onended = cleanup
-      audio.onerror = cleanup
-      audio.play().catch(cleanup)
+      audio.onended = () => done()
+      audio.onerror = () => done(new Error('audio playback failed'))
+      // A refused play() (no user gesture yet) falls back to the browser voice.
+      audio.play().catch((e: unknown) => done(e))
     })
   }
 
@@ -576,11 +683,17 @@ export function createTTSPlayer(initialSettings: TTSSettings, onFallback?: () =>
     } catch {
       /* swallow */
     }
+    try {
+      remoteAudio?.pause()
+    } catch {
+      /* swallow */
+    }
+    remoteAudio = null
     queue.length = 0
     cooldowns.clear()
     currentUtterance = null
     speaking = false
   }
 
-  return { speak, updateSettings, destroy }
+  return { speak, unlock, updateSettings, destroy }
 }

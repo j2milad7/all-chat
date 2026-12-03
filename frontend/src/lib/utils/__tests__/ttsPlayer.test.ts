@@ -17,7 +17,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { createTTSPlayer, PRIORITY_EVENTS } from '../ttsPlayer'
+import { createTTSPlayer, PRIORITY_EVENTS, sampleValue } from '../ttsPlayer'
 import type { TTSSettings } from '../ttsPlayer'
 import type { ChatMessage, EventType } from '@/lib/types/message'
 
@@ -782,7 +782,6 @@ describe('D-38 session fallback (ElevenLabs)', () => {
       provider: 'elevenlabs',
       ttsEndpoint: '/api/v1/overlays/abc/tts',
       ttsToken: 'jwt-xyz',
-      voiceId: 'voice-1',
     })
     p.speak(makeMessage())
     await flushMicrotasks()
@@ -802,8 +801,10 @@ describe('D-38 session fallback (ElevenLabs)', () => {
     expect(opts.body).toBeTruthy()
     const bodyStr = String(opts.body)
     expect(bodyStr).toContain('"text"')
-    expect(bodyStr).toContain('"voice"')
-    expect(bodyStr).toContain('voice-1')
+    // J2Stream: the speak endpoint takes the provider; the voice is the
+    // server-side saved one.
+    expect(bodyStr).toContain('"provider":"elevenlabs"')
+    expect(opts.credentials).toBe('same-origin')
   })
 
   // Test 27
@@ -823,7 +824,6 @@ describe('D-38 session fallback (ElevenLabs)', () => {
         provider: 'elevenlabs',
         ttsEndpoint: '/api/v1/overlays/abc/tts',
         ttsToken: 't',
-        voiceId: 'v',
       },
       onFallback
     )
@@ -859,7 +859,6 @@ describe('D-38 session fallback (ElevenLabs)', () => {
         provider: 'elevenlabs',
         ttsEndpoint: '/x',
         ttsToken: 't',
-        voiceId: 'v',
       },
       onFallback
     )
@@ -886,7 +885,6 @@ describe('D-38 session fallback (ElevenLabs)', () => {
         provider: 'elevenlabs',
         ttsEndpoint: '/x',
         ttsToken: 't',
-        voiceId: 'v',
       },
       onFallback
     )
@@ -907,7 +905,6 @@ describe('D-38 session fallback (ElevenLabs)', () => {
         provider: 'elevenlabs',
         ttsEndpoint: '/x',
         ttsToken: 't',
-        voiceId: 'v',
       },
       onFallback
     )
@@ -934,7 +931,6 @@ describe('D-38 session fallback (ElevenLabs)', () => {
         provider: 'elevenlabs',
         ttsEndpoint: '/x',
         ttsToken: 't',
-        voiceId: 'v',
       },
       onFallback
     )
@@ -1096,5 +1092,73 @@ describe('createTTSPlayer - browser speech recovery', () => {
     await vi.advanceTimersByTimeAsync(1_500)
     expect(mockSpeak).toHaveBeenCalledTimes(1)
     expect(lastUtterance?.voice?.voiceURI).toBe('fa-online')
+  })
+})
+
+describe('J2Stream: shared sampling and the Azure speak path', () => {
+  it('samples by message id, so two pages keep the same messages', () => {
+    const ids = Array.from({ length: 200 }, (_, i) => `msg-${i}`)
+    const pick = (): string[] => ids.filter((id) => sampleValue(makeMessage({ id })) < 0.25)
+    const first = pick()
+    expect(pick()).toEqual(first)
+    // Roughly a quarter, not all or nothing.
+    expect(first.length).toBeGreaterThan(20)
+    expect(first.length).toBeLessThan(90)
+  })
+
+  it('a sampled player speaks exactly the messages sampleValue keeps', async () => {
+    const p = createTTSPlayer({ ...defaultSettings, filter_mode: 'sample', sample_rate: 0.5 })
+    const ids = ['a1', 'b2', 'c3', 'd4', 'e5', 'f6']
+    for (const id of ids) {
+      p.speak(makeMessage({ id }))
+      await flushMicrotasks()
+    }
+    const expected = ids.filter((id) => sampleValue(makeMessage({ id })) < 0.5).length
+    expect(mockSpeak).toHaveBeenCalledTimes(expected)
+  })
+
+  it('Azure posts provider, rate and pitch with the session cookie and no token', async () => {
+    const mockFetch = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        blob: () => Promise.resolve(new Blob(['x'], { type: 'audio/mpeg' })),
+      } as unknown as Response)
+    )
+    vi.stubGlobal('fetch', mockFetch)
+    vi.stubGlobal(
+      'Audio',
+      class {
+        src = ''
+        volume = 1
+        paused = true
+        onended: (() => void) | null = null
+        onerror: (() => void) | null = null
+        play(): Promise<void> {
+          Promise.resolve().then(() => this.onended?.())
+          return Promise.resolve()
+        }
+        pause(): void {}
+      }
+    )
+    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:a'), revokeObjectURL: vi.fn() })
+
+    const p = createTTSPlayer({
+      ...defaultSettings,
+      provider: 'azure',
+      rate: 1.25,
+      ttsEndpoint: '/api/v1/overlays/ov/tts/speak-owner',
+    })
+    p.speak(makeMessage())
+    await flushMicrotasks()
+    await flushMicrotasks()
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const [url, opts] = mockFetch.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/v1/overlays/ov/tts/speak-owner')
+    expect((opts.headers as Record<string, string>).Authorization).toBeUndefined()
+    expect(opts.credentials).toBe('same-origin')
+    const body = JSON.parse(String(opts.body))
+    expect(body).toMatchObject({ provider: 'azure', rate: 1.25, pitch: 1 })
+    expect(mockSpeak).not.toHaveBeenCalled()
   })
 })

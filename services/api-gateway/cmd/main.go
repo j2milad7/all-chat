@@ -693,6 +693,8 @@ func main() {
 		// that token is currently passed via URL query (see M17). Consider adding a
 		// gateway-level check or moving the token to a header as a future hardening step.
 		publicAPI.POST("/overlays/:id/tts", proxyHandler.ForwardRequest)
+		// J2Stream fork: the OBS overlay's speak call, tts_token checked downstream.
+		publicAPI.POST("/overlays/:id/tts/speak", proxyHandler.ForwardRequest)
 
 		// Viewer cosmetics catalog (public — no auth required)
 		publicAPI.GET("/auth/viewer/catalog/frames", proxyHandler.ForwardRequest) // -> auth-service
@@ -840,6 +842,13 @@ func main() {
 		protectedAPI.POST("/overlays/:id/tts-config/test", proxyHandler.ForwardRequest)
 		protectedAPI.GET("/overlays/:id/tts-voices", proxyHandler.ForwardRequest)
 		protectedAPI.POST("/overlays/:id/tts-voices/preview", proxyHandler.ForwardRequest)
+		// J2Stream fork: the account's Azure Speech key and the owner's speak call.
+		protectedAPI.GET("/overlays/:id/azure-tts", proxyHandler.ForwardRequest)
+		protectedAPI.PUT("/overlays/:id/azure-tts", proxyHandler.ForwardRequest)
+		protectedAPI.DELETE("/overlays/:id/azure-tts", proxyHandler.ForwardRequest)
+		protectedAPI.POST("/overlays/:id/azure-tts/voices", proxyHandler.ForwardRequest)
+		protectedAPI.POST("/overlays/:id/azure-tts/rotate-token", proxyHandler.ForwardRequest)
+		protectedAPI.POST("/overlays/:id/tts/speak-owner", proxyHandler.ForwardRequest)
 
 		// YouTube resolver routes (protected)
 		protectedAPI.POST("/youtube/resolve", proxyHandler.ForwardRequest)

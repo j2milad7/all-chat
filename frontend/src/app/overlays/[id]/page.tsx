@@ -48,7 +48,14 @@ import { GoalEditor, ListEditor } from '@/components/overlays/GoalListEditors'
 import { AlertsEditor } from '@/components/overlays/AlertsEditor'
 import { resolveOverlayKind } from '@/lib/utils/overlayKind'
 import { overlaysApi } from '@/lib/api/overlays'
-import type { TTSConfigMetadata, ElevenLabsVoice, TestKeyResult } from '@/lib/api/overlays'
+import type {
+  TTSConfigMetadata,
+  ElevenLabsVoice,
+  TestKeyResult,
+  AzureTTSState,
+  AzureVoice,
+} from '@/lib/api/overlays'
+import { previewRemoteVoice } from '@/lib/utils/ttsPreview'
 import { startAddSourceReflow } from '@/lib/api/add-source'
 import { sharesApi } from '@/lib/api/shares'
 import { getGuilds, getGuildChannels, updateSourceConfig } from '@/lib/api/discord'
@@ -2216,6 +2223,8 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
   // configs blob. Drives TTSGroup's picker initial value and the visibility of
   // the "Save voice" button.
   const [elevenLabsVoiceId, setElevenLabsVoiceId] = useState<string | undefined>(undefined)
+  // J2Stream fork: the account's Azure Speech state + this overlay's OBS URL.
+  const [azureState, setAzureState] = useState<AzureTTSState | null>(null)
 
   // --- OBS URL copy state ---
   const [copiedObs, setCopiedObs] = useState(false)
@@ -2441,6 +2450,31 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
         // verbose errors for non-ok cases.
       }
     }
+    return result
+  }, [id])
+
+  const handleSaveAzure = useCallback(
+    async (key: string, region: string, voice: string): Promise<void> => {
+      await overlaysApi.saveAzureTTS(id, key, region, voice)
+      setAzureState(await overlaysApi.getAzureTTS(id))
+    },
+    [id]
+  )
+
+  const handleRemoveAzure = useCallback(async (): Promise<void> => {
+    await overlaysApi.removeAzureTTS(id)
+    setAzureState(await overlaysApi.getAzureTTS(id))
+  }, [id])
+
+  const handleFetchAzureVoices = useCallback(
+    async (key?: string, region?: string): Promise<AzureVoice[]> =>
+      overlaysApi.getAzureVoices(id, key, region),
+    [id]
+  )
+
+  const handleRotateAzureToken = useCallback(async (): Promise<{ obsUrl: string }> => {
+    const result = await overlaysApi.rotateAzureToken(id)
+    setAzureState((prev) => (prev ? { ...prev, obs_url: result.obsUrl } : prev))
     return result
   }, [id])
 
@@ -2772,7 +2806,11 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
             const d = config.display_settings
             const tts: Partial<DisplaySettings> = {}
             if (typeof d.tts_enabled === 'boolean') tts.tts_enabled = d.tts_enabled
-            if (d.tts_provider === 'browser' || d.tts_provider === 'elevenlabs')
+            if (
+              d.tts_provider === 'browser' ||
+              d.tts_provider === 'elevenlabs' ||
+              d.tts_provider === 'azure'
+            )
               tts.tts_provider = d.tts_provider
             if (typeof d.tts_volume === 'number') tts.tts_volume = d.tts_volume
             if (typeof d.tts_voice_uri === 'string') tts.tts_voice_uri = d.tts_voice_uri
@@ -2828,6 +2866,12 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
             }
           } catch (e) {
             console.warn('[OverlayEditor] getTTSConfig failed:', e)
+          }
+          try {
+            const azure = await overlaysApi.getAzureTTS(id)
+            if (!cancelled) setAzureState(azure)
+          } catch (e) {
+            console.warn('[OverlayEditor] getAzureTTS failed:', e)
           }
         } catch (err) {
           console.warn('[OverlayEditor] Failed to load config', err)
@@ -3786,6 +3830,26 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
                       hasElevenLabsConfig={hasElevenLabsConfig}
                       obsUrl={obsUrl}
                       onPreview={() => {
+                        // J2Stream: a remote voice (Azure, ElevenLabs) previews through the
+                        // same speak endpoint the overlay uses.
+                        if (
+                          ttsSettings.tts_provider === 'azure' ||
+                          ttsSettings.tts_provider === 'elevenlabs'
+                        ) {
+                          void previewRemoteVoice(id, {
+                            provider: ttsSettings.tts_provider,
+                            rate: ttsSettings.tts_rate ?? 1.0,
+                            pitch: ttsSettings.tts_pitch ?? 1.0,
+                            volume: ttsSettings.tts_volume ?? 0.8,
+                          }).catch((e: unknown) => {
+                            toastManager.add({
+                              title: t('overlayEditor.tts.remotePreviewFailedToast'),
+                              description: e instanceof Error ? e.message : undefined,
+                              type: 'error',
+                            })
+                          })
+                          return
+                        }
                         // Browser Web Speech API preview — fires the fixed sample phrase through the
                         // current rate/pitch/volume/voice_uri. Click again mid-speech cancels.
                         if (
@@ -3824,6 +3888,11 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
                       onRemoveKey={handleRemoveTTSKey}
                       onFetchVoices={handleFetchTTSVoices}
                       onPreviewVoices={handlePreviewTTSVoices}
+                      azure={azureState}
+                      onSaveAzure={handleSaveAzure}
+                      onRemoveAzure={handleRemoveAzure}
+                      onFetchAzureVoices={handleFetchAzureVoices}
+                      onRotateAzureToken={handleRotateAzureToken}
                     />
                   )}
 

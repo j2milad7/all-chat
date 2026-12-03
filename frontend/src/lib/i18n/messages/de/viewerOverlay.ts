@@ -327,11 +327,11 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     buttonText: 'Anzeige',
     heading: 'Ansichtseinstellungen',
     chatOrderHeading: 'Chat-Reihenfolge',
-    chatTextSize: "Chat-Textgröße",
+    chatTextSize: 'Chat-Textgröße',
     readAloudHeading: 'Chat vorlesen',
     readChatAloud: 'Chat in diesem Browser vorlesen',
     readChatAloudNote:
-      'Nutzt Stimme und Filter der Sprachausgabe dieses Overlays (Browser-Stimme). Bleibt es nach dem Neuladen still, einmal irgendwo klicken: Browser erlauben Sprache erst nach einem Klick.',
+      'Nutzt die Sprachausgabe-Einstellungen dieses Overlays: denselben Anbieter (Browser-Stimme, Azure oder ElevenLabs), dieselbe Stimme und dieselben Filter wie das OBS-Overlay. Eine Nachricht, die beide vorlesen, kostet nur eine Azure- oder ElevenLabs-Anfrage. Bleibt es nach dem Neuladen still, einmal irgendwo tippen: Browser erlauben Ton erst nach einer Berührung.',
     activitySoundHeading: 'Aktivitäts-Sound',
 
     showAvatars: 'Avatare',

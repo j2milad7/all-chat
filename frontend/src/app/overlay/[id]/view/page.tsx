@@ -69,7 +69,8 @@ import { ResizableSplit } from '@/components/ResizableSplit'
 import { useOverlayStream } from '@/hooks/useOverlayStream'
 import { createTTSPlayer } from '@/lib/utils/ttsPlayer'
 import type { TTSPlayer } from '@/lib/utils/ttsPlayer'
-import { browserTtsSettings } from '@/lib/utils/ttsSettings'
+import { overlayTtsSettings, ownerSpeakAccess } from '@/lib/utils/ttsSettings'
+import { useTtsUnlock } from '@/lib/hooks/useTtsUnlock'
 import { ApiError } from '@/lib/api/client'
 import { startDiscordAccountLink, startDiscordModerationReinvite } from '@/lib/api/discord'
 import {
@@ -347,10 +348,19 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
       ttsPlayerRef.current = null
       return
     }
-    const settings = browserTtsSettings((ttsDisplay ?? {}) as Record<string, unknown>, true)
+    // The overlay's own provider (browser, Azure, ElevenLabs), fetched with
+    // the owner's session; the server shares the audio with the OBS overlay.
+    const settings = overlayTtsSettings(
+      (ttsDisplay ?? {}) as Record<string, unknown>,
+      true,
+      ownerSpeakAccess(id)
+    )
     if (ttsPlayerRef.current) ttsPlayerRef.current.updateSettings(settings)
     else ttsPlayerRef.current = createTTSPlayer(settings)
-  }, [prefs.readChatAloud, ttsDisplay])
+  }, [prefs.readChatAloud, ttsDisplay, id])
+
+  // Phones only play audio that a tap started: any tap unlocks the player.
+  useTtsUnlock(ttsPlayerRef, prefs.readChatAloud)
 
   useEffect(
     () => () => {

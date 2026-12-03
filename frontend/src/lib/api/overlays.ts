@@ -67,6 +67,26 @@ export interface TestKeyResult {
   audioBlob?: Blob
 }
 
+// --- J2Stream fork: Azure Speech (services/overlay-manager/handlers/j2_tts.go) ---
+
+/** The account's Azure Speech setup. The key itself never comes back. */
+export interface AzureTTSState {
+  configured: boolean
+  region?: string
+  voice?: string
+  /** The overlay's OBS URL with its tts_token. */
+  obs_url?: string
+}
+
+export interface AzureVoice {
+  /** Short name passed back on save, e.g. fa-IR-FaridNeural. */
+  name: string
+  display_name: string
+  locale: string
+  locale_name: string
+  gender: string
+}
+
 export const overlaysApi = {
   /**
    * Get all overlays for the authenticated user
@@ -323,6 +343,43 @@ export const overlaysApi = {
     if (typeof resp?.obs_url !== 'string' || resp.obs_url === '') {
       throw new Error('rotate-token returned an invalid response shape')
     }
+    return { obsUrl: resp.obs_url }
+  },
+
+  /** J2Stream: the account's Azure Speech state and this overlay's OBS URL. */
+  async getAzureTTS(overlayId: string): Promise<AzureTTSState> {
+    return apiClient.get<AzureTTSState>(`/api/v1/overlays/${overlayId}/azure-tts`)
+  },
+
+  /**
+   * J2Stream: save the account's Azure Speech key (one per account, used by
+   * every overlay). An empty key keeps the saved one and changes only region
+   * and voice. The backend checks a new key against Azure before saving.
+   */
+  async saveAzureTTS(overlayId: string, key: string, region: string, voice: string): Promise<void> {
+    await apiClient.put(`/api/v1/overlays/${overlayId}/azure-tts`, { key, region, voice })
+  },
+
+  /** J2Stream: remove the account's Azure Speech key. */
+  async removeAzureTTS(overlayId: string): Promise<void> {
+    await apiClient.delete(`/api/v1/overlays/${overlayId}/azure-tts`)
+  },
+
+  /** J2Stream: Azure voices for a typed key + region, or the saved ones when omitted. */
+  async getAzureVoices(overlayId: string, key?: string, region?: string): Promise<AzureVoice[]> {
+    const resp = await apiClient.post<{ voices?: AzureVoice[] }>(
+      `/api/v1/overlays/${overlayId}/azure-tts/voices`,
+      { key: key ?? '', region: region ?? '' }
+    )
+    return Array.isArray(resp?.voices) ? resp.voices : []
+  },
+
+  /** J2Stream: a new OBS URL (invalidates the old tts_token). */
+  async rotateAzureToken(overlayId: string): Promise<{ obsUrl: string }> {
+    const resp = await apiClient.post<{ obs_url: string }>(
+      `/api/v1/overlays/${overlayId}/azure-tts/rotate-token`,
+      {}
+    )
     return { obsUrl: resp.obs_url }
   },
 

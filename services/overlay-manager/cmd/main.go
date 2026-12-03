@@ -254,6 +254,8 @@ func main() {
 	alertsHandler := handlers.NewAlertsHandler(repository.NewAlertProfileRepository(dbPool), overlayRepo, redisClient)
 	goalListHandler := handlers.NewGoalListHandler(repository.NewGoalListRepository(dbPool), overlayRepo, redisClient)
 	ttsHandler := handlers.NewTTSHandler(ttsConfigRepo, overlayRepo, tokenCipher, publicBaseURL, log).WithRateRedis(redisClient)
+	// J2Stream fork: Azure Speech + the speak endpoint shared by every player.
+	j2TTSHandler := handlers.NewJ2TTSHandler(ttsHandler, repository.NewJ2AzureTTSRepository(dbPool), overlayRepo, redisClient)
 
 	// YouTube helper
 	youtubeAPIKey := getEnv("YOUTUBE_API_KEY", "")
@@ -310,6 +312,8 @@ func main() {
 	// verification inside the handler rather than the user-JWT auth
 	// middleware, because OBS browser sources cannot carry a session.
 	router.POST("/:id/tts", ttsHandler.HandleTTS)
+	// J2Stream fork: the OBS overlay's speak call (tts_token, any provider).
+	router.POST("/:id/tts/speak", j2TTSHandler.HandleSpeakToken)
 
 	// Protected routes (require JWT)
 	protected := router.Group("/")
@@ -355,7 +359,16 @@ func main() {
 			ttsPremium.GET("/:id/tts-voices", ttsHandler.HandleGetVoices)
 			ttsPremium.POST("/:id/tts-voices/preview", ttsHandler.HandleGetVoicesPreview)
 			ttsPremium.POST("/:id/tts-config/test", ttsHandler.HandleTestKey)
+			// J2Stream fork: the account's Azure Speech key.
+			ttsPremium.PUT("/:id/azure-tts", j2TTSHandler.HandleSaveAzure)
+			ttsPremium.DELETE("/:id/azure-tts", j2TTSHandler.HandleDeleteAzure)
+			ttsPremium.POST("/:id/azure-tts/voices", j2TTSHandler.HandleAzureVoices)
+			ttsPremium.POST("/:id/azure-tts/rotate-token", j2TTSHandler.HandleRotateToken)
 		}
+		// J2Stream fork: Azure state + OBS URL (not premium, like /tts-config),
+		// and the owner's speak call from the monitor view and editor preview.
+		protected.GET("/:id/azure-tts", j2TTSHandler.HandleGetAzure)
+		protected.POST("/:id/tts/speak-owner", j2TTSHandler.HandleSpeakOwner)
 
 		// Alert profiles + test button (ADR-0070). Reads and the test alert are
 		// free; saving profiles is premium.

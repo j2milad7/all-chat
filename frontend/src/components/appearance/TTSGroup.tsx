@@ -33,6 +33,8 @@ import { formatNumber, useTranslations } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import type { DisplaySettings } from '@/lib/types/overlay'
 import { usePlatformAvailable } from '@/lib/platform-availability'
+import { AzureTTSPanel } from './AzureTTSPanel'
+import type { AzureTTSState, AzureVoice } from '@/lib/api/overlays'
 
 /**
  * TTSGroup — the Text-to-Speech settings group under the AppearancePanel.
@@ -87,6 +89,13 @@ export interface TTSGroupProps {
   // save so the picker can populate. See services/overlay-manager
   // /handlers/tts.go HandleGetVoicesPreview.
   onPreviewVoices?: (apiKey: string) => Promise<ElevenLabsVoice[]>
+  // J2Stream fork: Azure Speech (one key per account). `azure.obs_url` is
+  // the overlay's OBS URL for overlays without an ElevenLabs key.
+  azure?: AzureTTSState | null
+  onSaveAzure?: (key: string, region: string, voice: string) => Promise<void>
+  onRemoveAzure?: () => Promise<void>
+  onFetchAzureVoices?: (key?: string, region?: string) => Promise<AzureVoice[]>
+  onRotateAzureToken?: () => Promise<{ obsUrl: string }>
 }
 
 // The platform display names live in common.platforms.*, keyed by these same
@@ -683,7 +692,8 @@ export function TTSGroup(props: TTSGroupProps): React.ReactElement {
     typeof window !== 'undefined' && typeof window.speechSynthesis !== 'undefined'
 
   const enabled = d.tts_enabled ?? false
-  const provider = (d.tts_provider ?? 'browser') as 'browser' | 'elevenlabs'
+  const provider = (d.tts_provider ?? 'browser') as 'browser' | 'elevenlabs' | 'azure'
+  const remoteVoice = provider !== 'browser'
   const filterMode = d.tts_filter_mode ?? 'sample'
   const platforms = d.tts_enabled_platforms ?? [...ALL_PLATFORMS]
 
@@ -847,6 +857,68 @@ export function TTSGroup(props: TTSGroupProps): React.ReactElement {
       </>
     ) : null
 
+  // J2Stream fork: Azure Speech settings, right under the provider radio
+  // like the ElevenLabs block.
+  const azureObsUrl = props.obsUrl ?? props.azure?.obs_url
+  const azureBlock =
+    provider === 'azure' ? (
+      <>
+        <SubSectionHeader label={t('overlayEditor.tts.sectionAdvanced')} />
+        <AzureTTSPanel
+          state={props.azure ?? null}
+          disabled={!isPremium}
+          onSave={props.onSaveAzure ?? (async (): Promise<void> => {})}
+          onRemove={props.onRemoveAzure ?? (async (): Promise<void> => {})}
+          onFetchVoices={props.onFetchAzureVoices ?? (async (): Promise<AzureVoice[]> => [])}
+        />
+        {props.azure?.configured && azureObsUrl && (
+          <>
+            <p className="text-xs text-text-dim">{t('overlayEditor.tts.azureObsUrlNote')}</p>
+            <ObsUrlPanel
+              obsUrl={azureObsUrl}
+              onCopy={async (): Promise<void> => {
+                try {
+                  await navigator.clipboard.writeText(azureObsUrl)
+                  toastManager.add({
+                    title: t('overlayEditor.tts.obsUrlCopiedToast'),
+                    type: 'success',
+                  })
+                } catch {
+                  toastManager.add({
+                    title: t('overlayEditor.tts.obsUrlCopyFailedToast'),
+                    type: 'error',
+                  })
+                }
+              }}
+              onRegenerate={async (): Promise<void> => {
+                const rotate = props.hasElevenLabsConfig
+                  ? props.onRotateToken
+                  : props.onRotateAzureToken
+                if (!rotate) return
+                try {
+                  const result = await rotate()
+                  try {
+                    await navigator.clipboard.writeText(result.obsUrl)
+                  } catch {
+                    // Clipboard permission missing; the new URL is shown anyway.
+                  }
+                  toastManager.add({
+                    title: t('overlayEditor.tts.obsUrlRegeneratedToast'),
+                    type: 'success',
+                  })
+                } catch {
+                  toastManager.add({
+                    title: t('overlayEditor.tts.obsUrlRegenerateFailedToast'),
+                    type: 'error',
+                  })
+                }
+              }}
+            />
+          </>
+        )}
+      </>
+    ) : null
+
   return (
     <div className="space-y-4">
       <ToggleSwitch
@@ -891,6 +963,18 @@ export function TTSGroup(props: TTSGroupProps): React.ReactElement {
               <span>{t('overlayEditor.tts.providerElevenLabs')}</span>
               {!isPremium && <PremiumBadge />}
             </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name="tts_provider"
+                value="azure"
+                checked={provider === 'azure'}
+                onChange={() => onChange({ tts_provider: 'azure' })}
+                disabled={!isPremium}
+              />
+              <span>{t('overlayEditor.tts.providerAzure')}</span>
+              {!isPremium && <PremiumBadge />}
+            </label>
             {!isPremium && (
               <p className="text-xs text-text-dim">
                 <PremiumUpsellLink /> {t('overlayEditor.tts.upsellSuffix')}
@@ -902,6 +986,7 @@ export function TTSGroup(props: TTSGroupProps): React.ReactElement {
               directly under the provider radio so it is visible without
               scrolling past Throttling/Content/Priority. */}
           {advancedBlock}
+          {azureBlock}
 
           <SliderControl
             label={t('overlayEditor.tts.volume')}
@@ -912,7 +997,7 @@ export function TTSGroup(props: TTSGroupProps): React.ReactElement {
             onChange={(v) => onChange({ tts_volume: v })}
           />
 
-          {provider !== 'elevenlabs' && (
+          {!remoteVoice && (
             <div>
               <label className="mb-1 block text-sm text-text-sub">
                 {t('overlayEditor.tts.browserVoice')}

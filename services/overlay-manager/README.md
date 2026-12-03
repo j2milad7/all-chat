@@ -532,3 +532,32 @@ LISTEN source_changes;
 ## License
 
 Copyright © 2025 All-Chat. All rights reserved.
+
+## Azure Speech TTS (J2Stream fork)
+
+A third Text-to-Speech provider next to the browser voice and ElevenLabs
+(`handlers/j2_tts.go`, migration `901_j2_azure_tts.sql`).
+
+- **One key per account.** `PUT /:id/azure-tts` `{key, region, voice}` stores
+  the Azure Speech key encrypted (same cipher as the ElevenLabs key) in
+  `j2_azure_tts_keys`; every overlay of the account uses it. An empty `key`
+  keeps the saved one. A new key is checked against Azure's voice list before
+  it is saved. `GET /:id/azure-tts` returns `{configured, region, voice,
+  obs_url}`, never the key. `POST /:id/azure-tts/voices` lists voices for a
+  typed or the saved key; `DELETE /:id/azure-tts` removes the key. Saving,
+  listing and deleting sit behind the `tts` premium gate.
+- **One speak endpoint for every player.** The OBS overlay calls
+  `POST /:id/tts/speak` with the OBS URL's `tts_token`; the monitor view and
+  the editor preview call `POST /:id/tts/speak-owner` with the owner's
+  session. Body `{text, provider: "azure"|"elevenlabs", rate, pitch}`; the
+  response is `audio/mpeg`.
+- **One provider request per message.** The synthesized audio is cached in
+  Redis for two minutes under `j2:tts:audio:<overlay>:<hash of provider,
+  voice, rate, pitch, text>`, with a `j2:tts:lock:` key so concurrent requests
+  for the same message wait for the first one instead of calling the provider
+  again. The players sample messages by message id, so the OBS overlay and the
+  monitor view pick the same messages. Only real provider calls count against
+  the per-overlay TTS rate limit.
+- **OBS URL.** The `tts_token` is signed with the overlay's ElevenLabs secret
+  when it has an ElevenLabs key (old URLs keep working), otherwise with
+  `j2_overlay_tts_secrets`. `POST /:id/azure-tts/rotate-token` mints a new URL.
