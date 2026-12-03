@@ -62,3 +62,28 @@ func TestPublishedKeyDistinct(t *testing.T) {
 		t.Error("group id should differentiate published key")
 	}
 }
+
+func TestOutgoingKey_MatchesThePlatformEcho(t *testing.T) {
+	sent := "اگر دوست داشتی، به چای نبات مهمونمون کن: 1️⃣ https://reymit.ir/myam 2️⃣ https://ko-fi.com/myamsquad"
+	echoes := []string{
+		sent,
+		// YouTube: links without the scheme, keycaps without the variation selector.
+		"اگر دوست داشتی، به چای نبات مهمونمون کن: 1⃣ reymit.ir/myam 2⃣ ko-fi.com/myamsquad",
+		// An emoji echoed back as a shortcode.
+		"اگر دوست داشتی، به چای نبات مهمونمون کن: :keycap_1: https://reymit.ir/myam :keycap_2: https://ko-fi.com/myamsquad",
+	}
+	for _, echo := range echoes {
+		if OutgoingKey("youtube", echo) != OutgoingKey("youtube", sent) {
+			t.Errorf("echo %q does not match the sent text", echo)
+		}
+	}
+	if OutgoingKey("youtube", sent) == OutgoingKey("kick", sent) {
+		t.Error("the key must stay per platform")
+	}
+	if OutgoingKey("twitch", "hello there") == OutgoingKey("twitch", "hello world") {
+		t.Error("different words must not match")
+	}
+	if OutgoingKey("twitch", "🎉🎉") == OutgoingKey("twitch", "🔥") {
+		t.Error("emoji-only messages fall back to the normalized text")
+	}
+}

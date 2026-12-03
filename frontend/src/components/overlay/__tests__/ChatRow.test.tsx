@@ -68,6 +68,21 @@ function prefs(overrides: Partial<MonitorViewPrefs>): MonitorViewPrefs {
 }
 
 describe('ChatRow pref gating', () => {
+  it('names the YouTube live a message came from', () => {
+    const yt = {
+      ...makeItem(),
+      platform: 'youtube' as const,
+      metadata: { youtube_live_title: 'Ali plays GTA' },
+    }
+    render(<ChatRow item={yt} />)
+    expect(screen.getByTitle('Ali plays GTA')).toHaveTextContent('Ali plays GTA')
+  })
+
+  it('shows no live name on other platforms', () => {
+    render(<ChatRow item={{ ...makeItem(), metadata: { youtube_live_title: 'x' } }} />)
+    expect(screen.queryByTitle('x')).toBeNull()
+  })
+
   it('scales the whole row by the chat text size', () => {
     const { container, rerender } = render(<ChatRow item={makeItem()} />)
     const row = container.firstElementChild as HTMLElement

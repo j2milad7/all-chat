@@ -42,6 +42,7 @@ import (
 	"github.com/caesar/all-chat/services/message-processor/sessions"
 	"github.com/caesar/all-chat/services/message-processor/seventv"
 	"github.com/caesar/all-chat/services/message-processor/testgen"
+	"github.com/caesar/all-chat/services/message-processor/ytlive"
 	"github.com/caesar/all-chat/shared/database"
 	"github.com/caesar/all-chat/shared/logger"
 	"github.com/caesar/all-chat/shared/metrics"
@@ -127,6 +128,8 @@ func main() {
 	// J2Stream fork: chat history for the monitor view (migration 900). On unless
 	// CHAT_HISTORY_ENABLED=false; kept CHAT_HISTORY_RETENTION_DAYS (default 30).
 	var chatHistory *history.Writer
+	// J2Stream fork: the title of the YouTube live each message came from.
+	liveTitles := ytlive.New(nil)
 	if !strings.EqualFold(strings.TrimSpace(os.Getenv("CHAT_HISTORY_ENABLED")), "false") {
 		chatHistory = history.NewWriter(db, log)
 		go chatHistory.Run(ctx)
@@ -706,6 +709,7 @@ func main() {
 
 		publish:
 			carryRawFields(unified, rawMsg)
+			tagYouTubeLive(unified, rawMsg, liveTitles)
 			if allchatSent {
 				if unified.Metadata == nil {
 					unified.Metadata = map[string]interface{}{}
@@ -1237,5 +1241,21 @@ func buildMockMessage(req *mockMessageRequest) *models.UnifiedChatMessage {
 		Event:     req.Event,
 		Timestamp: time.Now().UTC(),
 		Metadata:  metadata,
+	}
+}
+
+// tagYouTubeLive (J2Stream fork) names the YouTube live a message came from in
+// its metadata: youtube_video_id always, youtube_live_title once known. One
+// channel can be live several times at once, and the monitor view shows it.
+func tagYouTubeLive(unified *models.UnifiedChatMessage, rawMsg *models.RawChatMessage, titles *ytlive.Titles) {
+	if unified == nil || rawMsg == nil || rawMsg.Platform != "youtube" || rawMsg.StreamID == "" {
+		return
+	}
+	if unified.Metadata == nil {
+		unified.Metadata = map[string]interface{}{}
+	}
+	unified.Metadata["youtube_video_id"] = rawMsg.StreamID
+	if title := titles.Get(rawMsg.StreamID); title != "" {
+		unified.Metadata["youtube_live_title"] = title
 	}
 }
