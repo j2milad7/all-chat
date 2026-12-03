@@ -29,8 +29,10 @@ package sendall
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"regexp"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // TTL is how long a registration lives. It only needs to outlive the platform
@@ -81,7 +83,44 @@ const OutgoingTTL = 2 * time.Minute
 // message-processor tags the matching echo with metadata "allchat_sent" so an
 // overlay can, for example, keep it out of text-to-speech. It is keyed on the
 // text only: a bot reply's author is the bot, not the streamer.
+//
+// The text is reduced to OutgoingText first, because a platform may echo it
+// back changed: YouTube shows links without their scheme and can rewrite emoji
+// (a keycap like 1️⃣ loses its variation selector), so an exact match missed
+// timers with links or emoji.
 func OutgoingKey(platform, text string) string {
-	sum := sha256.Sum256([]byte(NormalizeText(text)))
+	sum := sha256.Sum256([]byte(OutgoingText(text)))
 	return "sendall:out:" + platform + ":" + hex.EncodeToString(sum[:])
+}
+
+// urlScheme matches what platforms drop from a link when they display it, and
+// emojiShortcode an emoji a platform echoed back as :name: instead of the emoji.
+var (
+	urlScheme      = regexp.MustCompile(`(?i)\b(?:https?://|www\.)`)
+	emojiShortcode = regexp.MustCompile(`:[A-Za-z0-9_+-]{2,}:`)
+)
+
+// OutgoingText is the part of a message that survives every platform's echo:
+// its letters, lower-cased, without link schemes, spaces, punctuation, emoji
+// or :emoji: shortcodes. Digits are left out too, because a keycap emoji (1️⃣)
+// carries one and may come back as a shortcode. A message with no letters
+// keeps its digits, and one with neither falls back to NormalizeText.
+func OutgoingText(s string) string {
+	cleaned := emojiShortcode.ReplaceAllString(urlScheme.ReplaceAllString(s, " "), " ")
+	keep := func(want func(rune) bool) string {
+		var b strings.Builder
+		for _, r := range cleaned {
+			if want(r) {
+				b.WriteRune(unicode.ToLower(r))
+			}
+		}
+		return b.String()
+	}
+	if letters := keep(unicode.IsLetter); letters != "" {
+		return letters
+	}
+	if digits := keep(unicode.IsDigit); digits != "" {
+		return digits
+	}
+	return NormalizeText(s)
 }

@@ -82,6 +82,10 @@ export function ChatRow({
   const displayName = item.user?.display_name || item.user?.username
   const time = formatDateTime(new Date(item.timestamp), TIME_ONLY)
   const isShared = item.metadata?.is_shared_chat === true
+  const liveTitle =
+    item.platform === 'youtube' && typeof item.metadata?.youtube_live_title === 'string'
+      ? item.metadata.youtube_live_title
+      : ''
   // Gradient names render with a transparent text color, so a hover underline
   // alone would be invisible on them — the opacity dip covers that case.
   const nameEl = item.user?.name_gradient ? (
@@ -188,6 +192,15 @@ export function ChatRow({
         {prefs.showPronouns && item.user?.pronouns && (
           <span className="ml-1 rounded bg-surface-2 px-1 text-[10px] font-medium text-text-sub">
             {item.user.pronouns}
+          </span>
+        )}
+        {liveTitle && (
+          // J2Stream: which YouTube live this came from (a channel can be live several times at once).
+          <span
+            className="ml-1 inline-block max-w-40 truncate rounded bg-youtube/15 px-1 align-text-bottom text-[10px] font-medium text-youtube"
+            title={liveTitle}
+          >
+            {liveTitle}
           </span>
         )}
         {isShared && (
