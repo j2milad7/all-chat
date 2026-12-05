@@ -285,6 +285,7 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     bannedWords: 'Gesperrte Wörter',
     bannedUsers: 'Gesperrte Nutzer',
     minLength: 'Mindestlänge',
+    hideTimerMessages: 'Timer-Nachrichten ausblenden',
     hideCommands: 'Befehle ausblenden',
     sayHiFilter: 'Say-hi-Filter',
     yes: 'ja',

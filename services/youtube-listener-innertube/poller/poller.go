@@ -445,6 +445,17 @@ func (p *Poller) poll() {
 			zap.Int("action_count", len(actions)))
 	}
 
+	// J2Stream: name the live each message came from. The parser has no video
+	// ID, and the message-processor needs it to show which live a message
+	// belongs to (one channel can be live several times at once).
+	if p.videoID != "" {
+		for _, msg := range messages {
+			if msg != nil && msg.StreamID == "" {
+				msg.StreamID = p.videoID
+			}
+		}
+	}
+
 	if p.logLevel == "debug" && len(messages) > 0 {
 		p.logger.Debug("Parsed messages", zap.Int("count", len(messages)))
 		for _, msg := range messages {

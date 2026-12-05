@@ -374,6 +374,7 @@ func main() {
 		// original message already went through both.
 		var sendAllGroup *sendall.Registration
 		allchatSent := false
+		allchatSentKind := ""
 		if !rawMsg.IsUpdate && (rawMsg.EventType == "" || rawMsg.EventType == "chat") {
 			if reg, lookupErr := deduplicator.LookupSendAllGroup(ctx, rawMsg.Platform, rawMsg.UserID, rawMsg.Text); lookupErr != nil {
 				log.Debug("send-to-all lookup failed, treating as ordinary message", zap.Error(lookupErr))
@@ -382,7 +383,12 @@ func main() {
 			}
 			// J2Stream: tag text All-Chat itself just posted (command replies, timers,
 			// the send box) so overlays can keep it out of text-to-speech.
-			allchatSent = sendAllGroup != nil || deduplicator.IsOutgoing(ctx, rawMsg.Platform, rawMsg.Text)
+			allchatSent = sendAllGroup != nil
+			if sendAllGroup != nil {
+				allchatSentKind = "send"
+			} else if kind := deduplicator.OutgoingKind(ctx, rawMsg.Platform, rawMsg.Text); kind != "" {
+				allchatSent, allchatSentKind = true, kind
+			}
 
 			// Chat-content health (once per raw chat message): track empty-text
 			// ratio per platform so a broken decoder — messages still flowing but
@@ -715,6 +721,9 @@ func main() {
 					unified.Metadata = map[string]interface{}{}
 				}
 				unified.Metadata["allchat_sent"] = true
+				if allchatSentKind != "" {
+					unified.Metadata["allchat_sent_kind"] = allchatSentKind
+				}
 			}
 
 			// Streamer send-to-all: collapse the per-platform echoes into one combined

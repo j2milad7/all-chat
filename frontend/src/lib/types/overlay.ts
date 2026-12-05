@@ -232,6 +232,11 @@ export interface FilterSettings {
   min_message_length?: number
   hide_commands?: boolean
   /**
+   * J2Stream: hide the messages All-Chat's own timers post in chat, on the OBS
+   * overlay and on the monitor view (tagged `metadata.allchat_sent_kind: "timer"`).
+   */
+  hide_timer_messages?: boolean
+  /**
    * Drop the plain-text messages posted by YouTube's free "Say hi!" button on
    * vertical live streams, whose body is literally "said hi".
    */

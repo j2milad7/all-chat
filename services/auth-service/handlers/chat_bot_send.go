@@ -276,7 +276,7 @@ func (h *ChatSendHandler) botSendOnePlatform(
 	ctx context.Context, user *models.User, platform, message string,
 	purpose BotSendPurpose, useStreamerSender, twitchBotAllowed bool, videoID string,
 ) BotSendResult {
-	h.markOutgoing(ctx, platform, message)
+	h.markOutgoing(ctx, platform, message, string(purpose))
 	if platform == "youtube" && purpose == BotSendPurposeCommand && videoID == "" {
 		return BotSendResult{Platform: platform, Success: false, Sender: botSenderSelf,
 			Error: string(sendErrOffline), ErrorKind: string(sendErrOffline),
@@ -742,11 +742,18 @@ func (h *ChatSendHandler) storeBotRefreshedToken(
 // markOutgoing records, just before a send, that All-Chat itself posts this text
 // on platform, so the message-processor can tag the echo (sendall.OutgoingKey).
 // Best effort: a Redis error only means the echo is not tagged.
-func (h *ChatSendHandler) markOutgoing(ctx context.Context, platform, message string) {
+//
+// kind says what sent it ("timer", "command"; empty means the send box) and is
+// stored as the key's value, so overlays can hide timer messages on their own.
+func (h *ChatSendHandler) markOutgoing(ctx context.Context, platform, message string, kind ...string) {
 	if h.redisClient == nil || strings.TrimSpace(message) == "" {
 		return
 	}
-	if err := h.redisClient.Set(ctx, sendall.OutgoingKey(platform, message), "1", sendall.OutgoingTTL).Err(); err != nil {
+	value := "1"
+	if len(kind) > 0 && kind[0] != "" {
+		value = kind[0]
+	}
+	if err := h.redisClient.Set(ctx, sendall.OutgoingKey(platform, message), value, sendall.OutgoingTTL).Err(); err != nil {
 		h.log.Debug("failed to mark outgoing message", zap.String("platform", platform), zap.Error(err))
 	}
 }

@@ -99,6 +99,22 @@ describe('shouldFilterMessage', () => {
     expect(shouldFilterMessage(makeMsg(), settings)).toBe(false)
   })
 
+  // hide_timer_messages — messages All-Chat's own timers post
+  it('hides timer messages only when hide_timer_messages is on', () => {
+    const timer = {
+      ...makeMsg({ text: 'Follow me' }),
+      metadata: { allchat_sent: true, allchat_sent_kind: 'timer' },
+    }
+    const command = {
+      ...makeMsg({ text: 'Reply' }),
+      metadata: { allchat_sent: true, allchat_sent_kind: 'command' },
+    }
+    expect(shouldFilterMessage(timer, { hide_timer_messages: true })).toBe(true)
+    expect(shouldFilterMessage(timer, { hide_timer_messages: false })).toBe(false)
+    expect(shouldFilterMessage(command, { hide_timer_messages: true })).toBe(false)
+    expect(shouldFilterMessage(makeMsg({ text: 'hi' }), { hide_timer_messages: true })).toBe(false)
+  })
+
   // hide_commands — messages starting with !
   it('returns true when hide_commands is true and message text starts with "!"', () => {
     const settings: FilterSettings = { hide_commands: true }

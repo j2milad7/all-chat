@@ -124,6 +124,9 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     blockedKeywords: 'Blockierte Schlüsselwörter',
     blockedKeywordsPlaceholder: 'Schlüsselwort oder RegEx eingeben, Enter drücken',
     removeTag: '{tag} entfernen',
+    hideTimerMessages: 'Timer-Nachrichten ausblenden',
+    hideTimerMessagesNote:
+      'Blendet Nachrichten aus, die deine Chat-Timer senden, im OBS-Overlay und in der Monitor-Ansicht. Ausschalten zeigt sie wieder.',
     hideCommands: 'Bot-Befehle ausblenden (!)',
     hideSayHi: 'YouTube-„said hi“-Grußnachrichten ausblenden',
     hideSayHiNote:

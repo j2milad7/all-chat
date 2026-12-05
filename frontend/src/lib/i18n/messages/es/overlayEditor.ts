@@ -124,6 +124,9 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     blockedKeywords: 'Palabras clave bloqueadas',
     blockedKeywordsPlaceholder: 'Escribe una palabra clave o regex y pulsa Enter',
     removeTag: 'Quitar {tag}',
+    hideTimerMessages: 'Ocultar mensajes de temporizadores',
+    hideTimerMessagesNote:
+      'Oculta los mensajes que publican tus temporizadores de chat, en el overlay de OBS y en la vista de monitor. Desactívalo para verlos otra vez.',
     hideCommands: 'Ocultar comandos de bots (!)',
     hideSayHi: 'Ocultar los saludos "said hi" de YouTube',
     hideSayHiNote:

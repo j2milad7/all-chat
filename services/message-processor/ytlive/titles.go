@@ -26,6 +26,8 @@ package ytlive
 import (
 	"context"
 	"encoding/json"
+	"html"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -61,10 +63,12 @@ type Titles struct {
 	byID  map[string]*entry
 }
 
-// New returns a cache that looks titles up with fetch (OEmbed when nil).
+// New returns a cache that looks titles up with fetch (oEmbed, then the watch
+// page, when nil).
 func New(fetch Fetcher) *Titles {
 	if fetch == nil {
-		fetch = OEmbed(&http.Client{Timeout: 5 * time.Second})
+		client := &http.Client{Timeout: 5 * time.Second}
+		fetch = WithFallback(OEmbed(client), WatchPage(client))
 	}
 	return &Titles{fetch: fetch, now: time.Now, byID: map[string]*entry{}}
 }
@@ -143,3 +147,50 @@ func OEmbed(client *http.Client) Fetcher {
 type statusError struct{ code int }
 
 func (e *statusError) Error() string { return "oembed: HTTP " + http.StatusText(e.code) }
+
+// WithFallback tries primary and, when it fails or returns nothing, secondary.
+func WithFallback(primary, secondary Fetcher) Fetcher {
+	return func(ctx context.Context, id string) (string, error) {
+		if title, err := primary(ctx, id); err == nil && strings.TrimSpace(title) != "" {
+			return title, nil
+		}
+		return secondary(ctx, id)
+	}
+}
+
+var ogTitle = regexp.MustCompile(`<meta\s+property="og:title"\s+content="([^"]*)"`)
+
+// WatchPage reads the title from the video's watch page (og:title). oEmbed is
+// refused for videos whose owner disabled embedding, but the watch page still
+// names them.
+func WatchPage(client *http.Client) Fetcher {
+	return func(ctx context.Context, id string) (string, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+			"https://www.youtube.com/watch?v="+url.QueryEscape(id), nil)
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("Accept-Language", "en")
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return "", &statusError{resp.StatusCode}
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			return "", err
+		}
+		return parseOGTitle(string(body)), nil
+	}
+}
+
+func parseOGTitle(page string) string {
+	m := ogTitle.FindStringSubmatch(page)
+	if m == nil {
+		return ""
+	}
+	return html.UnescapeString(m[1])
+}

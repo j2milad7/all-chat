@@ -307,6 +307,7 @@ export const viewerOverlay = {
     bannedWords: 'Banned words',
     bannedUsers: 'Banned users',
     minLength: 'Min length',
+    hideTimerMessages: 'Hide timer messages',
     hideCommands: 'Hide commands',
     sayHiFilter: 'Say hi filter',
     yes: 'yes',

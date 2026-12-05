@@ -185,6 +185,16 @@ export function FilterGroup({ filterSettings, onChange }: FilterGroupProps): Rea
       />
       <div>
         <ToggleSwitch
+          label={t('overlayEditor.filters.hideTimerMessages')}
+          checked={filterSettings.hide_timer_messages ?? false}
+          onChange={(checked) => onChange({ hide_timer_messages: checked })}
+        />
+        <p className="mt-1 text-xs text-text-dim">
+          {t('overlayEditor.filters.hideTimerMessagesNote')}
+        </p>
+      </div>
+      <div>
+        <ToggleSwitch
           label={SAY_HI_TOGGLE_LABEL}
           checked={filterSettings.hide_youtube_say_hi ?? false}
           onChange={(checked) => onChange({ hide_youtube_say_hi: checked })}

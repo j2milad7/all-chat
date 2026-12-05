@@ -251,6 +251,14 @@ export function ObservabilitySummary({
             </dd>
           </div>
           <div className="flex justify-between gap-2">
+            <dt className="text-text-sub">{t('viewerOverlay.observability.hideTimerMessages')}</dt>
+            <dd className="text-text">
+              {filter.hide_timer_messages
+                ? t('viewerOverlay.observability.yes')
+                : t('viewerOverlay.observability.no')}
+            </dd>
+          </div>
+          <div className="flex justify-between gap-2">
             <dt className="text-text-sub">{t('viewerOverlay.observability.sayHiFilter')}</dt>
             <dd className="text-text">
               {filter.hide_youtube_say_hi
