@@ -140,6 +140,9 @@ export const overlayEditor = {
     blockedKeywords: 'Blocked keywords',
     blockedKeywordsPlaceholder: 'Type keyword or regex, press Enter',
     removeTag: 'Remove {tag}',
+    hideTimerMessages: 'Hide timer messages',
+    hideTimerMessagesNote:
+      'Hides the messages your chat timers post, on the OBS overlay and the monitor view. Turn it off to see them again.',
     hideCommands: 'Hide bot commands (!)',
     // sectionRegistry.ts duplicates this label so the editor settings search
     // can index it while the section is unmounted, and sectionRegistry.test.ts

@@ -28,6 +28,14 @@ import type { FilterSettings } from '../types/overlay'
 export const SAY_HI_PHRASES = ['said hi'] as const
 
 /**
+ * J2Stream: true for a message All-Chat's own timer posted in chat. The
+ * message-processor tags it `metadata.allchat_sent_kind: "timer"`.
+ */
+export function isTimerMessage(message: ChatMessage): boolean {
+  return message.metadata?.allchat_sent_kind === 'timer'
+}
+
+/**
  * shouldFilterMessage returns true if the given message should be hidden from
  * the overlay based on the provided FilterSettings.
  *
@@ -74,6 +82,9 @@ export function shouldFilterMessage(
 
   // D-05: hide bot commands starting with !
   if (settings.hide_commands && text.startsWith('!')) return true
+
+  // J2Stream: messages posted by All-Chat's own timers
+  if (settings.hide_timer_messages && isTimerMessage(message)) return true
 
   // D-06: minimum message length (0 = disabled)
   if (settings.min_message_length && settings.min_message_length > 0) {

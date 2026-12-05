@@ -237,3 +237,20 @@ func (d *Deduplicator) IsOutgoing(ctx context.Context, platform, text string) bo
 	n, err := d.client.Exists(ctx, sendall.OutgoingKey(platform, text)).Result()
 	return err == nil && n > 0
 }
+
+// OutgoingKind returns what sent the text All-Chat itself posted on platform:
+// "timer", "command", or "send" for the streamer's send box. Empty when All-Chat
+// did not post it (or Redis failed).
+func (d *Deduplicator) OutgoingKind(ctx context.Context, platform, text string) string {
+	if d == nil || d.client == nil || strings.TrimSpace(text) == "" {
+		return ""
+	}
+	v, err := d.client.Get(ctx, sendall.OutgoingKey(platform, text)).Result()
+	if err != nil {
+		return ""
+	}
+	if v == "" || v == "1" {
+		return "send"
+	}
+	return v
+}

@@ -798,3 +798,20 @@ func TestMarkOutgoing_SetsTheEchoMark(t *testing.T) {
 	assert.Len(t, server.Keys(), 1, "blank text is never marked")
 	(&ChatSendHandler{log: zap.NewNop()}).markOutgoing(context.Background(), "kick", "x") // no Redis: no panic
 }
+
+func TestMarkOutgoing_StoresWhatSentIt(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	h := &ChatSendHandler{redisClient: client, log: zap.NewNop()}
+
+	h.markOutgoing(context.Background(), "kick", "Timer line", string(BotSendPurposeTimer))
+	h.markOutgoing(context.Background(), "kick", "Plain line")
+
+	got, err := server.Get(sendall.OutgoingKey("kick", "timer line"))
+	require.NoError(t, err)
+	assert.Equal(t, "timer", got)
+	got, err = server.Get(sendall.OutgoingKey("kick", "plain line"))
+	require.NoError(t, err)
+	assert.Equal(t, "1", got)
+}

@@ -67,6 +67,7 @@ import { OverlayViewThemeToggle } from '@/components/overlay/OverlayViewThemeTog
 import { ViewSettingsBar } from '@/components/overlay/ViewSettingsBar'
 import { ResizableSplit } from '@/components/ResizableSplit'
 import { useOverlayStream } from '@/hooks/useOverlayStream'
+import { isTimerMessage } from '@/lib/utils/filterMessage'
 import { createTTSPlayer } from '@/lib/utils/ttsPlayer'
 import type { TTSPlayer } from '@/lib/utils/ttsPlayer'
 import { overlayTtsSettings, ownerSpeakAccess } from '@/lib/utils/ttsSettings'
@@ -200,7 +201,11 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
   // J2Stream: optional chat read-aloud in this browser (prefs.readChatAloud).
   const ttsPlayerRef = useRef<TTSPlayer | null>(null)
 
+  // J2Stream: the overlay's "hide timer messages" filter, read from the stream config.
+  const hideTimerMessagesRef = useRef(false)
+
   const onChat = useCallback((message: ChatMessage) => {
+    if (hideTimerMessagesRef.current && isTimerMessage(message)) return
     setItems((prev) => [...prev, message].slice(-MAX_ITEMS))
     const type = message.event?.type
     if (type) {
@@ -269,6 +274,10 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
     onDeletion,
     onModAction,
   })
+
+  useEffect(() => {
+    hideTimerMessagesRef.current = config?.filter_settings?.hide_timer_messages === true
+  }, [config])
 
   // Fetch per-overlay event toggles (degrades gracefully if disabled — setState
   // happens in a promise callback, so this is not a synchronous set-state-in-effect).
