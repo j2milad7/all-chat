@@ -237,7 +237,7 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     skipEmoteOnly: 'Omitir mensajes solo con emotes',
     skipLinks: 'Omitir mensajes solo con enlaces',
     skipAllChatSent:
-      'Omitir respuestas de comandos, temporizadores y mis mensajes enviados desde All-Chat',
+      'Omitir !comandos, respuestas de comandos, temporizadores y mis mensajes enviados desde All-Chat',
     platforms: 'Plataformas',
     priorityEvents: 'Anunciar eventos prioritarios',
     priorityBitsMin: 'Mínimo de Bits para anunciar',

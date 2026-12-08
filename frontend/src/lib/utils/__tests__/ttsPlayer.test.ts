@@ -325,6 +325,20 @@ describe('D-25..D-30 formatContent', () => {
     expect(mockSpeak).toHaveBeenCalledTimes(1)
   })
 
+  it('skips typed !commands unless skip_allchat_sent is off', async () => {
+    const cmd = makeMessage({ message: { text: '!meta', emotes: [] } })
+    createTTSPlayer(defaultSettings).speak(cmd)
+    await flushMicrotasks()
+    expect(mockSpeak).not.toHaveBeenCalled()
+
+    createTTSPlayer({ ...defaultSettings, skip_allchat_sent: false }).speak({
+      ...cmd,
+      id: 'other-id',
+    })
+    await flushMicrotasks()
+    expect(mockSpeak).toHaveBeenCalledTimes(1)
+  })
+
   // Test 10 — D-32 like_aggregate always excluded
   it("excludes 'like_aggregate' event type regardless of settings", async () => {
     const p = createTTSPlayer({ ...defaultSettings, priority_events: true })
