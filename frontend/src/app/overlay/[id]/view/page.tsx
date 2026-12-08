@@ -200,6 +200,8 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
   const activitySoundRef = useRef<SoundPlayer | null>(null)
   // J2Stream: optional chat read-aloud in this browser (prefs.readChatAloud).
   const ttsPlayerRef = useRef<TTSPlayer | null>(null)
+  // The browser refused the voice until the page is tapped (autoplay policy).
+  const [ttsBlocked, setTtsBlocked] = useState(false)
 
   // J2Stream: the overlay's "hide timer messages" filter, read from the stream config.
   const hideTimerMessagesRef = useRef(false)
@@ -365,11 +367,21 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
       ownerSpeakAccess(id)
     )
     if (ttsPlayerRef.current) ttsPlayerRef.current.updateSettings(settings)
-    else ttsPlayerRef.current = createTTSPlayer(settings)
+    else ttsPlayerRef.current = createTTSPlayer(settings, undefined, () => setTtsBlocked(true))
   }, [prefs.readChatAloud, ttsDisplay, id])
 
   // Phones only play audio that a tap started: any tap unlocks the player.
   useTtsUnlock(ttsPlayerRef, prefs.readChatAloud)
+  useEffect(() => {
+    if (!ttsBlocked) return
+    const clear = (): void => setTtsBlocked(false)
+    document.addEventListener('pointerdown', clear, true)
+    document.addEventListener('keydown', clear, true)
+    return () => {
+      document.removeEventListener('pointerdown', clear, true)
+      document.removeEventListener('keydown', clear, true)
+    }
+  }, [ttsBlocked])
 
   useEffect(
     () => () => {
@@ -1255,6 +1267,20 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
       )}
 
       {dock ? <DockNoticeBar count={noticeCount}>{notices}</DockNoticeBar> : notices}
+
+      {ttsBlocked && prefs.readChatAloud && (
+        <Button
+          type="button"
+          variant="secondary"
+          className="m-2 whitespace-normal"
+          onClick={() => {
+            ttsPlayerRef.current?.unlock()
+            setTtsBlocked(false)
+          }}
+        >
+          {t('viewerOverlay.viewSettings.readChatAloudBlocked')}
+        </Button>
+      )}
 
       {showDetails && (
         <ObservabilitySummary

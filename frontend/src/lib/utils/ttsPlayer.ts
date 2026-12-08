@@ -229,8 +229,14 @@ function raidViewers(msg: ChatMessage): number {
  *
  * @param initialSettings - initial TTSSettings (usually loaded from display_settings)
  * @param onFallback - called once per session when the remote voice first fails (D-38)
+ * @param onBlocked - J2Stream: called when the browser refuses to play the remote
+ *   voice until the page is tapped (autoplay policy, e.g. after a reload)
  */
-export function createTTSPlayer(initialSettings: TTSSettings, onFallback?: () => void): TTSPlayer {
+export function createTTSPlayer(
+  initialSettings: TTSSettings,
+  onFallback?: () => void,
+  onBlocked?: () => void
+): TTSPlayer {
   let settings: TTSSettings = { ...initialSettings }
   const queue: QueueItem[] = []
   const cooldowns = new Map<string, number>()
@@ -455,7 +461,19 @@ export function createTTSPlayer(initialSettings: TTSSettings, onFallback?: () =>
       } else {
         await speakRemote(text)
       }
-    } catch {
+    } catch (err) {
+      // J2Stream: the browser wants a tap before it plays audio (autoplay
+      // policy after a reload). Reading with the browser voice instead would
+      // be English for Persian chat, so skip this message and ask for a tap.
+      if ((err as { name?: unknown } | null)?.name === 'NotAllowedError') {
+        unlocked = false
+        try {
+          onBlocked?.()
+        } catch {
+          /* swallow */
+        }
+        return
+      }
       // D-38: remote voice failure → Web Speech. J2Stream: only for a minute,
       // then the remote voice is tried again; a phone browser often has no
       // voice for the chat's language, so a permanent switch would leave it
