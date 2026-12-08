@@ -1161,4 +1161,44 @@ describe('J2Stream: shared sampling and the Azure speak path', () => {
     expect(body).toMatchObject({ provider: 'azure', rate: 1.25, pitch: 1 })
     expect(mockSpeak).not.toHaveBeenCalled()
   })
+
+  it('a remote voice the browser refuses before a tap asks for one instead of reading in English', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          blob: () => Promise.resolve(new Blob(['x'], { type: 'audio/mpeg' })),
+        } as unknown as Response)
+      )
+    )
+    vi.stubGlobal(
+      'Audio',
+      class {
+        src = ''
+        volume = 1
+        paused = true
+        onended: (() => void) | null = null
+        onerror: (() => void) | null = null
+        play(): Promise<void> {
+          return Promise.reject(Object.assign(new Error('no gesture'), { name: 'NotAllowedError' }))
+        }
+        pause(): void {}
+      }
+    )
+    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:a'), revokeObjectURL: vi.fn() })
+    const onFallback = vi.fn()
+    const onBlocked = vi.fn()
+    const p = createTTSPlayer(
+      { ...defaultSettings, provider: 'azure', ttsEndpoint: '/api/v1/overlays/ov/tts/speak-owner' },
+      onFallback,
+      onBlocked
+    )
+    p.speak(makeMessage())
+    for (let i = 0; i < 5; i++) await flushMicrotasks()
+    expect(onBlocked).toHaveBeenCalledTimes(1)
+    expect(onFallback).not.toHaveBeenCalled()
+    expect(mockSpeak).not.toHaveBeenCalled()
+  })
 })

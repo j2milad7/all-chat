@@ -331,6 +331,7 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     chatTextSize: 'Tamaño del texto del chat',
     readAloudHeading: 'Leer el chat',
     readChatAloud: 'Leer el chat en voz alta en este navegador',
+    readChatAloudBlocked: 'Voz en pausa: el navegador necesita un toque antes de reproducir sonido. Toca aquí para activarla.',
     readChatAloudNote:
       'Usa los ajustes de texto a voz de este overlay: el mismo proveedor (voz del navegador, Azure o ElevenLabs), la misma voz y los mismos filtros que el overlay de OBS. Un mensaje que leen ambos cuesta una sola solicitud a Azure o ElevenLabs. Si queda en silencio tras recargar, toca una vez en cualquier parte: los navegadores solo permiten sonido tras un toque.',
     activitySoundHeading: 'Sonido de actividad',

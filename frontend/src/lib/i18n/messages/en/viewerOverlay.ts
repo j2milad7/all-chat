@@ -360,6 +360,7 @@ export const viewerOverlay = {
     chatTextSize: 'Chat text size',
     readAloudHeading: 'Read chat aloud',
     readChatAloud: 'Read chat aloud in this browser',
+    readChatAloudBlocked: 'Voice paused: the browser needs a tap before it plays sound. Tap here to turn it on.',
     readChatAloudNote:
       "Uses this overlay's Text-to-Speech settings: the same provider (browser voice, Azure or ElevenLabs), voice and filters as the OBS overlay. A message both read costs one Azure or ElevenLabs request. If it stays silent after reloading, tap anywhere once: browsers only allow sound after a tap.",
     activitySoundHeading: 'Activity sound',
