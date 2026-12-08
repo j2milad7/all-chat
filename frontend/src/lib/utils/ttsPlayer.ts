@@ -61,7 +61,7 @@ export interface TTSSettings {
   /**
    * J2Stream: skip text All-Chat itself just posted in chat (command replies,
    * timers, the streamer's send box), tagged `metadata.allchat_sent` by the
-   * message-processor. Undefined counts as on.
+   * message-processor, and chat commands a viewer types ("!meta"). Undefined counts as on.
    */
   skip_allchat_sent?: boolean
   enabled_platforms: string[]
@@ -388,7 +388,12 @@ export function createTTSPlayer(
     if (!settings.enabled) return
     if (!settings.enabled_platforms.includes(message.platform)) return
     if (message.event?.type === 'like_aggregate') return // D-32 always exclude
-    if (settings.skip_allchat_sent !== false && message.metadata?.allchat_sent === true) return
+    if (
+      settings.skip_allchat_sent !== false &&
+      (message.metadata?.allchat_sent === true ||
+        (message.message?.text ?? '').trimStart().startsWith('!'))
+    )
+      return
 
     const priority = isPriority(message)
 

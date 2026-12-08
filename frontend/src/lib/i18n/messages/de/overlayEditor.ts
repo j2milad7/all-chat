@@ -238,7 +238,7 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     skipEmoteOnly: 'Nur-Emote-Nachrichten überspringen',
     skipLinks: 'Nur-Link-Nachrichten überspringen',
     skipAllChatSent:
-      'Befehlsantworten, Timer und meine aus All-Chat gesendeten Nachrichten überspringen',
+      '!Befehle, Befehlsantworten, Timer und meine aus All-Chat gesendeten Nachrichten überspringen',
     platforms: 'Plattformen',
     priorityEvents: 'Prioritäts-Events ankündigen',
     priorityBitsMin: 'Minimale Bits zum Ankündigen',
